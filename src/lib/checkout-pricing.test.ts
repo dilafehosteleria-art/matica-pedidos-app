@@ -8,7 +8,7 @@ import ts from "typescript";
 import type { NextRequest } from "next/server";
 import { PRODUCTS } from "./constants.ts";
 import { normalizeDrinkChoice } from "./drink-options.ts";
-import type { DailyMenu } from "./types";
+import type { DailyMenu, PaymentMethod } from "./types";
 
 const require = createRequire(import.meta.url);
 const { NextRequest: RequestClass } = require("next/server") as typeof import("next/server");
@@ -19,11 +19,19 @@ type DatabaseError = { code?: string; message: string; details?: string; hint?: 
 type Result = { data: unknown; error: DatabaseError | null };
 type CheckoutItem = { product_id: string; quantity: number; metadata: Record<string, string> };
 type CheckoutSubmission = {
+  payment_method?: PaymentMethod;
   fulfillment_type?: "delivery" | "dine_in" | "pickup" | string;
   requested_time?: unknown;
   availability_acknowledged?: boolean;
 };
 type CheckoutHarnessOptions = {
+  paymentConfig?: {
+    provider?: "stripe" | "sumup";
+    stripeAlternative?: boolean;
+    allowCard?: boolean;
+    allowBizum?: boolean;
+    allowPayOnDelivery?: boolean;
+  };
   menu?: DailyMenu | null;
   menuReadError?: boolean;
   deliveryOpen?: boolean;
@@ -124,6 +132,7 @@ function checkoutHarness(
   options: CheckoutHarnessOptions = {}
 ) {
   const {
+    paymentConfig = {},
     menu = publishedMenu,
     menuReadError = false,
     deliveryOpen = true,
@@ -144,6 +153,7 @@ function checkoutHarness(
   const companyPays = companySlug === "icf";
   const writes: { table: string; action: string; value: unknown }[] = [];
   const stripeRequests: URLSearchParams[] = [];
+  const sumUpRequests: Row[] = [];
   const menuReads: Row[] = [];
   let emailCalls = 0;
   let savedOrder: Row | undefined;
@@ -187,7 +197,9 @@ function checkoutHarness(
           const rows: Record<string, unknown> = {
             companies: {
               id: companySlug, name: companySlug, billing_type: companyPays ? "company" : "subsidized",
-              allow_card_payment: !companyPays, allow_pay_on_delivery: companyPays,
+              allow_card_payment: paymentConfig.allowCard ?? !companyPays,
+              allow_pay_on_delivery: paymentConfig.allowPayOnDelivery ?? companyPays,
+              allow_bizum_payment: paymentConfig.allowBizum ?? !companyPays,
               local_ordering_enabled: localOrderingEnabled,
               local_order_days: [1, 2, 3, 4, 5, 6, 7],
               local_ordering_open_time: "09:30:00",
@@ -217,16 +229,35 @@ function checkoutHarness(
       return query;
     }
   };
-  const originalKey = process.env.STRIPE_SECRET_KEY;
-  process.env.STRIPE_SECRET_KEY = "sk_test_local_placeholder";
+  const testEnv = {
+    ONLINE_PAYMENT_PROVIDER: paymentConfig.provider ?? "stripe",
+    STRIPE_ALTERNATIVE_ENABLED: String(paymentConfig.stripeAlternative ?? false),
+    STRIPE_SECRET_KEY: "sk_test_local_placeholder",
+    SUMUP_ENVIRONMENT: "production",
+    SUMUP_PRODUCTION_API_KEY: "local-sumup-test-key",
+    SUMUP_PRODUCTION_MERCHANT_CODE: "LOCALMERCHANT",
+    SUMUP_PRODUCTION_API_BASE_URL: "https://api.sumup.com"
+  };
+  const originalEnv = Object.fromEntries(Object.keys(testEnv).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, testEnv);
   t.after(() => {
-    if (originalKey === undefined) delete process.env.STRIPE_SECRET_KEY;
-    else process.env.STRIPE_SECRET_KEY = originalKey;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
-  // Every fetch is intercepted. The real Stripe form encoder still runs.
+  // Every fetch is intercepted. Both providers' real request encoders still run.
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    assert.equal(url, "https://api.stripe.com/v1/checkout/sessions");
     assert.equal(init.method, "POST");
+    if (url === "https://api.sumup.com/v0.1/checkouts") {
+      const body = JSON.parse(String(init.body)) as Row;
+      sumUpRequests.push(body);
+      return Response.json({
+        ...body, id: "sumup-test-local", status: "PENDING", date: "2026-11-12T10:00:00Z",
+        hosted_checkout_url: "https://checkout.sumup.test/session", transactions: []
+      });
+    }
+    assert.equal(url, "https://api.stripe.com/v1/checkout/sessions");
     stripeRequests.push(new URLSearchParams(String(init.body)));
     return Response.json({ id: "cs_test_local", url: "https://checkout.stripe.test/session" });
   });
@@ -285,11 +316,11 @@ function checkoutHarness(
     }));
   }
   return {
-    writes, stripeRequests, menuReads, submitItems,
+    writes, stripeRequests, sumUpRequests, menuReads, submitItems,
     productId: (testId: string) => productIds.get(testId) ?? testId,
     emailCalls: () => emailCalls,
     orderInsertAttempts: () => orderInsertAttempts,
-    async submit(price: string | undefined, extraMetadata: Record<string, string> = {}) {
+    async submit(price: string | undefined, extraMetadata: Record<string, string> = {}, submission: CheckoutSubmission = {}) {
       const displayName = product.product_type === "drink"
         ? "Escoge tu bebida"
         : product.product_type === "dessert"
@@ -303,7 +334,7 @@ function checkoutHarness(
       if (product.product_type === "half_menu") metadata.plate = "Pasta";
       Object.assign(metadata, extraMetadata);
       if (price !== undefined) metadata._configured_unit_price = price;
-      return submitItems([{ product_id: product.id, quantity: 1, metadata }]);
+      return submitItems([{ product_id: product.id, quantity: 1, metadata }], submission);
     }
   };
 }
@@ -918,6 +949,99 @@ const scenarios = [
   { label: "BV medio menú 10,00", product: halfMenu, price: "10.00", subsidy: 3.5, employee: 6.5, cutlery: false },
   { label: "BV medio menú 10,00 + cubiertos", product: halfMenu, price: "10.20", subsidy: 3.5, employee: 6.7, cutlery: true }
 ];
+
+for (const method of ["sumup_card", "stripe_card"] as const) {
+  for (const scenario of scenarios) {
+    test(`dual ${method}, ${scenario.label}: usa solo la pasarela elegida y conserva importes y subvención`, async (t) => {
+      const h = checkoutHarness(t, scenario.product, "bureau-veritas", true, [scenario.product], {
+        paymentConfig: { provider: "sumup", stripeAlternative: true }
+      });
+      const response = await h.submit(scenario.price, scenario.cutlery ? { cutlery: "Si (+0,20 €)" } : {}, { payment_method: method });
+      assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+      const { order, payment } = await response.json();
+      assert.equal(order.employee_total, scenario.employee);
+      assert.equal(order.company_invoice_total, scenario.subsidy);
+      assert.equal(order.subtotal, Number(scenario.price));
+      assert.equal(payment.provider, method === "sumup_card" ? "sumup" : "stripe");
+      assert.equal(payment.method, method);
+      assert.equal(h.sumUpRequests.length, method === "sumup_card" ? 1 : 0);
+      assert.equal(h.stripeRequests.length, method === "stripe_card" ? 1 : 0);
+      assert.equal(h.emailCalls(), 0);
+      if (method === "sumup_card") {
+        assert.equal(h.sumUpRequests[0].amount, scenario.employee);
+        assert.equal(h.sumUpRequests[0].currency, "EUR");
+        assert.equal(payment.redirect_url, "https://checkout.sumup.test/session");
+      } else {
+        assert.equal(h.stripeRequests[0].get("line_items[0][price_data][unit_amount]"), String(Math.round(scenario.employee * 100)));
+        assert.equal(payment.redirect_url, "https://checkout.stripe.test/session");
+      }
+      const storedOrder = h.writes.find((write) => write.table === "orders" && write.action === "insert")?.value as Row;
+      assert.equal(storedOrder.payment_method, method);
+      assert.equal(storedOrder.payment_provider, payment.provider);
+      assert.equal(storedOrder.status, "pendiente_pago");
+      const checkoutUpdate = h.writes.find((write) => write.table === "orders" && write.action === "update")?.value as Row;
+      assert.equal(checkoutUpdate.payment_checkout_id, method === "sumup_card" ? "sumup-test-local" : "cs_test_local");
+    });
+  }
+}
+
+test("dual: omitir método elige SumUp en servidor aunque se permita pago a la entrega", async (t) => {
+  const h = checkoutHarness(t, dailyMenu, "bureau-veritas", true, [dailyMenu], {
+    paymentConfig: { provider: "sumup", stripeAlternative: true, allowPayOnDelivery: true }
+  });
+  const response = await h.submit("13.50", {}, { payment_method: undefined });
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  assert.equal((await response.json()).payment.provider, "sumup");
+  assert.equal(h.sumUpRequests.length, 1);
+  assert.equal(h.stripeRequests.length, 0);
+});
+
+test("dual: la factura de empresa mantiene empleado a cero y no crea ningún checkout", async (t) => {
+  const h = checkoutHarness(t, dailyMenu, "icf", true, [dailyMenu], {
+    paymentConfig: { provider: "sumup", stripeAlternative: true, allowCard: true }
+  });
+  const response = await h.submit("13.50", {}, { payment_method: undefined });
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const { order, payment } = await response.json();
+  assert.equal(order.employee_total, 0);
+  assert.equal(order.company_invoice_total, 13.5);
+  assert.equal(payment.method, "pay_on_delivery");
+  assert.equal(payment.provider, "manual");
+  assert.equal(h.sumUpRequests.length, 0);
+  assert.equal(h.stripeRequests.length, 0);
+  assert.equal(h.emailCalls(), 1); // Intercepted locally.
+});
+
+for (const allowBizum of [true, false]) {
+  test(`dual: permiso Bizum=${allowBizum} llega a Stripe sin forzar su activación`, async (t) => {
+    const h = checkoutHarness(t, dailyMenu, "bureau-veritas", true, [dailyMenu], {
+      paymentConfig: { provider: "sumup", stripeAlternative: true, allowBizum }
+    });
+    const response = await h.submit("13.50", {}, { payment_method: "stripe_card" });
+    assert.equal(response.status, 200);
+    const params = h.stripeRequests[0];
+    assert.equal(params.get("excluded_payment_method_types[0]"), allowBizum ? null : "bizum");
+    assert.equal(params.has("payment_method_types[0]"), false);
+    assert.equal(params.has("allowed_payment_method_types[0]"), false);
+  });
+}
+
+for (const scenario of [
+  { label: "retirar Stripe", config: { provider: "sumup" as const, stripeAlternative: false }, method: "stripe_card" as const },
+  { label: "Stripe exclusivo", config: { provider: "stripe" as const, stripeAlternative: true }, method: "sumup_card" as const },
+  { label: "tarjeta no permitida", config: { provider: "sumup" as const, stripeAlternative: true, allowCard: false, allowPayOnDelivery: true }, method: "stripe_card" as const },
+  { label: "pago a la entrega no permitido", config: { provider: "sumup" as const, stripeAlternative: true, allowPayOnDelivery: false }, method: "pay_on_delivery" as const }
+]) {
+  test(`dual: ${scenario.label} rechaza el método antes de crear pedido o checkout`, async (t) => {
+    const h = checkoutHarness(t, dailyMenu, "bureau-veritas", true, [dailyMenu], { paymentConfig: scenario.config });
+    const response = await h.submit("13.50", {}, { payment_method: scenario.method });
+    assert.equal(response.status, 400);
+    assert.equal(h.writes.length, 0);
+    assert.equal(h.sumUpRequests.length, 0);
+    assert.equal(h.stripeRequests.length, 0);
+    assert.equal(h.emailCalls(), 0);
+  });
+}
 
 for (const scenario of scenarios) {
   test(`${scenario.label}: devuelve checkout y envía el importe exacto a Stripe simulado`, async (t) => {

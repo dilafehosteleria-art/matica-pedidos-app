@@ -29,6 +29,24 @@ ADMIN_PIN=un-pin-interno
 
 No uses la service role key en el frontend. Esta clave solo se usa en rutas API del backend para operaciones de administracion como la subida de imagenes.
 
+### Pasarelas de pago
+
+`ONLINE_PAYMENT_PROVIDER` indica la pasarela principal (`stripe` o `sumup`). Las credenciales de ambas pasarelas pueden permanecer configuradas: la disponibilidad para pedidos nuevos se controla por separado y siempre respeta los permisos de pago de cada empresa.
+
+Para el funcionamiento provisional con ambas pasarelas:
+
+```bash
+ONLINE_PAYMENT_PROVIDER=sumup
+STRIPE_ALTERNATIVE_ENABLED=true
+SUMUP_ENVIRONMENT=production
+```
+
+Con las credenciales de producción de SumUp y Stripe configuradas, el cliente ve SumUp seleccionado por defecto y debajo la alternativa «Pagos Edenred y Bizum» mediante Stripe. Bizum depende de su activación y disponibilidad en la cuenta de Stripe; este ajuste no lo activa en la pasarela. Las empresas que no permiten Bizum ven «Pagos Edenred». Los pedidos facturados íntegramente a la empresa mantienen esa opción por defecto.
+
+El checkout Stripe sigue usando los métodos dinámicos configurados en la cuenta. Si una empresa no permite Bizum, la petición excluye `bizum` mediante `excluded_payment_method_types`; no se modifica la versión de API ni se fuerza la activación del método. La opción de Stripe requiere permiso de pago con tarjeta: no se ofrece una opción de solo Bizum cuando la tarjeta está deshabilitada.
+
+Para volver a trabajar solo con SumUp, mantener `ONLINE_PAYMENT_PROVIDER=sumup` y cambiar `STRIPE_ALTERNATIVE_ENABLED=false`, seguido de un despliegue. No borrar las claves ni desactivar el webhook de Stripe: los pedidos Stripe ya iniciados siguen conciliándose por su propia pasarela aunque esta deje de ofrecerse para pedidos nuevos. Cambiar la selección en el formulario no crea una sesión de pago; solo se crea una sesión de la pasarela elegida al confirmar el pedido.
+
 ## Supabase
 
 1. Crea un proyecto en Supabase.

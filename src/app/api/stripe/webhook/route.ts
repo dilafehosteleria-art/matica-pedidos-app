@@ -1,6 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { sendOrderNotificationEmail } from "@/lib/order-email";
+import {
+  stripeCheckoutOrderId,
+  stripeCheckoutPaymentTransition,
+  type StripePaymentOrder,
+  type StripePaymentSession
+} from "@/lib/stripe-payment-validation";
 import { isMissingDatabaseColumn } from "@/lib/supabase/errors";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 import type { AdminOrder } from "@/lib/types";
@@ -12,13 +18,7 @@ type StripeEvent = {
   id: string;
   type: string;
   data: {
-    object: {
-      id?: string;
-      client_reference_id?: string | null;
-      metadata?: Record<string, string> | null;
-      payment_status?: string | null;
-      payment_intent?: string | null;
-    };
+    object: StripePaymentSession;
   };
 };
 
@@ -80,103 +80,114 @@ async function loadOrder(orderId: string) {
   return data as AdminOrder;
 }
 
-async function markCheckoutCompleted(session: StripeEvent["data"]["object"]) {
+async function reconcileCheckout(session: StripePaymentSession, outcome: "completed" | "failed") {
   const supabase = getSupabaseAdminClient();
 
   if (!supabase) {
     throw new Error("Supabase no esta configurado.");
   }
 
-  const orderId = session.metadata?.order_id ?? session.client_reference_id ?? "";
-
-  if (!orderId) {
-    throw new Error("La sesion de Stripe no incluye order_id.");
-  }
-
-  if (session.payment_status !== "paid") {
+  if (outcome === "completed" && session.payment_status !== "paid") {
     return;
   }
 
-  const { data: existingOrder, error: existingError } = await supabase
+  const orderId = stripeCheckoutOrderId(session);
+  const legacyColumns = "id,total,status,payment_method,payment_status,payment_provider,stripe_checkout_session_id";
+  let { data: existingOrder, error: existingError } = await supabase
     .from("orders")
-    .select("payment_status")
+    .select(`${legacyColumns},payment_checkout_id`)
     .eq("id", orderId)
-    .single();
+    .single<StripePaymentOrder>();
+
+  if (isMissingDatabaseColumn(existingError, ["payment_checkout_id"])) {
+    ({ data: existingOrder, error: existingError } = await supabase
+      .from("orders")
+      .select(legacyColumns)
+      .eq("id", orderId)
+      .single<StripePaymentOrder>());
+  }
 
   if (existingError) {
     throw new Error(existingError.message);
   }
 
-  if (existingOrder?.payment_status === "paid") {
+  if (!existingOrder) {
+    throw new Error("El pedido de Stripe no existe.");
+  }
+
+  const paymentStatus = stripeCheckoutPaymentTransition(session, existingOrder, outcome);
+
+  if (!paymentStatus) {
     return;
   }
 
-  let { error } = await supabase
-    .from("orders")
-    .update({
-      status: "nuevo",
-      status_updated_at: new Date().toISOString(),
-      payment_status: "paid",
-      payment_provider: "stripe",
-      payment_checkout_id: session.id ?? null,
-      payment_transaction_id: session.payment_intent ?? null,
-      stripe_checkout_session_id: session.id ?? null,
-      stripe_payment_intent_id: session.payment_intent ?? null,
-      paid_at: new Date().toISOString()
-    })
-    .eq("id", orderId);
-
-  if (error && isMissingDatabaseColumn(error, GENERIC_PAYMENT_COLUMNS)) {
-    ({ error } = await supabase
+  const order = existingOrder;
+  const updateMatchingOrder = (values: Record<string, unknown>) => {
+    let update = supabase
       .from("orders")
-      .update({
+      .update(values)
+      .eq("id", order.id)
+      .eq("total", order.total)
+      .eq("payment_method", order.payment_method)
+      .neq("payment_status", "paid");
+
+    update = order.payment_provider
+      ? update.eq("payment_provider", order.payment_provider)
+      : update.is("payment_provider", null);
+
+    if ("payment_checkout_id" in order) {
+      update = order.payment_checkout_id
+        ? update.eq("payment_checkout_id", order.payment_checkout_id)
+        : update.is("payment_checkout_id", null);
+    }
+
+    update = order.stripe_checkout_session_id
+      ? update.eq("stripe_checkout_session_id", order.stripe_checkout_session_id)
+      : update.is("stripe_checkout_session_id", null);
+
+    return update.select("id").maybeSingle();
+  };
+
+  const timestamp = new Date().toISOString();
+  const legacyValues = paymentStatus === "paid"
+    ? {
         status: "nuevo",
-        status_updated_at: new Date().toISOString(),
+        status_updated_at: timestamp,
         payment_status: "paid",
         payment_provider: "stripe",
-        stripe_checkout_session_id: session.id ?? null,
+        stripe_checkout_session_id: session.id,
         stripe_payment_intent_id: session.payment_intent ?? null,
-        paid_at: new Date().toISOString()
-      })
-      .eq("id", orderId));
+        paid_at: timestamp
+      }
+    : {
+        status: "cancelado",
+        status_updated_at: timestamp,
+        payment_status: "failed"
+      };
+  let { data: updatedOrder, error } = await updateMatchingOrder(paymentStatus === "paid"
+    ? {
+        ...legacyValues,
+        payment_checkout_id: session.id,
+        payment_transaction_id: session.payment_intent ?? null
+      }
+    : legacyValues);
+
+  if (error && isMissingDatabaseColumn(error, GENERIC_PAYMENT_COLUMNS)) {
+    ({ data: updatedOrder, error } = await updateMatchingOrder(legacyValues));
   }
 
   if (error) {
     throw new Error(error.message);
   }
 
-  const order = await loadOrder(orderId);
+  // Only the callback that changed pending/failed to paid sends a notification.
+  // Concurrent or repeated callbacks cannot send another confirmation.
+  if (updatedOrder && paymentStatus === "paid") {
+    const fullOrder = await loadOrder(orderId);
 
-  if (order) {
-    await sendOrderNotificationEmail(order);
-  }
-}
-
-async function markCheckoutFailed(session: StripeEvent["data"]["object"]) {
-  const supabase = getSupabaseAdminClient();
-
-  if (!supabase) {
-    throw new Error("Supabase no esta configurado.");
-  }
-
-  const orderId = session.metadata?.order_id ?? session.client_reference_id ?? "";
-
-  if (!orderId) {
-    return;
-  }
-
-  const { error } = await supabase
-    .from("orders")
-    .update({
-      status: "cancelado",
-      status_updated_at: new Date().toISOString(),
-      payment_status: "failed"
-    })
-    .eq("id", orderId)
-    .neq("payment_status", "paid");
-
-  if (error) {
-    throw new Error(error.message);
+    if (fullOrder) {
+      await sendOrderNotificationEmail(fullOrder);
+    }
   }
 }
 
@@ -201,11 +212,11 @@ export async function POST(request: NextRequest) {
 
   try {
     if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
-      await markCheckoutCompleted(event.data.object);
+      await reconcileCheckout(event.data.object, "completed");
     }
 
     if (event.type === "checkout.session.expired" || event.type === "checkout.session.async_payment_failed") {
-      await markCheckoutFailed(event.data.object);
+      await reconcileCheckout(event.data.object, "failed");
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "No se pudo procesar el webhook.";

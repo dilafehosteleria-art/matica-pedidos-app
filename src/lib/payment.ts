@@ -1,15 +1,10 @@
 import { isSumUpConfigured } from "./sumup-hosted-checkout.ts";
-import type { Company, OnlinePaymentProvider, PaymentMethod } from "./types";
-import { paymentMethodLabel as getPaymentMethodLabel } from "./payment-display.ts";
+import type { OnlinePaymentProvider, PaymentMethod } from "./types";
+import { publicPaymentOptions, type PaymentCompany, type PaymentOption } from "./payment-options.ts";
 
 export { operationalPaymentLabel, paymentMethodLabel, paymentStatusLabel } from "./payment-display.ts";
 
-export type PaymentOption = {
-  method: PaymentMethod;
-  label: string;
-  description: string;
-  online: boolean;
-};
+export type { PaymentOption } from "./payment-options.ts";
 
 export type StripeCheckoutSession = {
   id: string;
@@ -23,6 +18,7 @@ type StripeCheckoutInput = {
   companyName: string;
   companySlug: string;
   paymentMethod: PaymentMethod;
+  allowBizumPayment: boolean;
   baseUrl: string;
 };
 
@@ -55,11 +51,16 @@ export function isOnlinePaymentProviderConfigured(provider = activeOnlinePayment
 }
 
 export function publicOnlinePaymentsEnabled() {
-  return isOnlinePaymentProviderConfigured();
+  return publicSumUpPaymentsEnabled() || publicStripePaymentsEnabled();
 }
 
 export function publicStripePaymentsEnabled() {
-  return activeOnlinePaymentProvider() === "stripe" && isStripeConfigured();
+  const provider = activeOnlinePaymentProvider();
+  const enabled = provider === "stripe" || (
+    provider === "sumup" && process.env.STRIPE_ALTERNATIVE_ENABLED?.trim().toLowerCase() === "true"
+  );
+
+  return enabled && isStripeConfigured();
 }
 
 export function publicSumUpPaymentsEnabled() {
@@ -82,65 +83,23 @@ export function paymentProviderForMethod(method: PaymentMethod): OnlinePaymentPr
   return null;
 }
 
-function companyAllows(
-  company: Pick<Company, "allow_pay_on_delivery" | "allow_card_payment" | "allow_bizum_payment">,
-  key: keyof Pick<Company, "allow_pay_on_delivery" | "allow_card_payment" | "allow_bizum_payment">,
-  defaultValue: boolean
-) {
-  return company[key] ?? defaultValue;
-}
-
-export function paymentOptionsForCompany(
-  company: Pick<Company, "allow_pay_on_delivery" | "allow_card_payment" | "allow_bizum_payment">
-): PaymentOption[] {
-  const provider = activeOnlinePaymentProvider();
-  const onlinePaymentsEnabled = isOnlinePaymentProviderConfigured(provider);
-  const options: PaymentOption[] = [];
-
-  if (companyAllows(company, "allow_pay_on_delivery", true)) {
-    options.push({
-      method: "pay_on_delivery",
-      label: getPaymentMethodLabel("pay_on_delivery"),
-      description: "Confirmas ahora y pagas en el punto de entrega.",
-      online: false
-    });
-  }
-
-  if (provider && onlinePaymentsEnabled && companyAllows(company, "allow_card_payment", false)) {
-    const method = onlinePaymentMethodForProvider(provider);
-
-    options.push({
-      method,
-      label: getPaymentMethodLabel(method),
-      description:
-        provider === "sumup"
-          ? "SumUp mostrara las formas de pago disponibles."
-          : "Stripe mostrara tarjeta, Bizum y monederos disponibles.",
-      online: true
-    });
-  }
-
-  return options;
+export function paymentOptionsForCompany(company: PaymentCompany): PaymentOption[] {
+  // Ignore any caller-supplied public flags and derive availability on the server.
+  return publicPaymentOptions({
+    ...company,
+    online_payment_provider: activeOnlinePaymentProvider(),
+    online_payments_enabled: publicOnlinePaymentsEnabled(),
+    stripe_payments_enabled: publicStripePaymentsEnabled(),
+    sumup_payments_enabled: publicSumUpPaymentsEnabled()
+  });
 }
 
 export function publicCheckoutPaymentOptions(): PaymentOption[] {
-  const provider = activeOnlinePaymentProvider();
-
-  if (!provider || !isOnlinePaymentProviderConfigured(provider)) {
-    return [];
-  }
-
-  const method = onlinePaymentMethodForProvider(provider);
-
-  return [{
-    method,
-    label: provider === "sumup" ? "SumUp Hosted Checkout" : "Stripe Checkout",
-    description:
-      provider === "sumup"
-        ? "SumUp mostrara las formas de pago disponibles."
-        : "Stripe mostrara tarjeta, Apple Pay, Google Pay y Bizum cuando esten disponibles.",
-    online: true
-  }];
+  return paymentOptionsForCompany({
+    allow_pay_on_delivery: false,
+    allow_card_payment: true,
+    allow_bizum_payment: true
+  });
 }
 
 export function isOnlinePaymentMethod(method: PaymentMethod) {
@@ -222,7 +181,8 @@ export async function createStripeCheckoutSession({
   customerEmail,
   orderId,
   baseUrl,
-  paymentMethod
+  paymentMethod,
+  allowBizumPayment
 }: StripeCheckoutInput): Promise<StripeCheckoutSession> {
   const secretKey = process.env.STRIPE_SECRET_KEY;
 
@@ -238,6 +198,11 @@ export async function createStripeCheckoutSession({
   params.set("customer_email", customerEmail);
   params.set("metadata[order_id]", orderId);
   params.set("metadata[payment_method]", paymentMethod);
+  // Keep the account's dynamic methods, but honor the company's Bizum policy.
+  // Do not explicitly enable Bizum: availability is decided by Stripe.
+  if (!allowBizumPayment) {
+    params.set("excluded_payment_method_types[0]", "bizum");
+  }
   params.set("line_items[0][quantity]", "1");
   params.set("line_items[0][price_data][currency]", "eur");
   params.set("line_items[0][price_data][unit_amount]", String(amountToCents(amount)));

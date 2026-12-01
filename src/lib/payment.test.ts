@@ -4,6 +4,10 @@ import {
   activeOnlinePaymentProvider,
   isOnlinePaymentProviderConfigured,
   paymentOptionsForCompany,
+  publicCheckoutPaymentOptions,
+  publicOnlinePaymentsEnabled,
+  publicStripePaymentsEnabled,
+  publicSumUpPaymentsEnabled,
   resolvePaymentReturnBaseUrl
 } from "./payment.ts";
 
@@ -12,11 +16,17 @@ const MANAGED_ENV_KEYS = [
   "NEXT_PUBLIC_APP_URL",
   "NODE_ENV",
   "ONLINE_PAYMENT_PROVIDER",
+  "STRIPE_ALTERNATIVE_ENABLED",
   "STRIPE_SECRET_KEY",
   "SUMUP_ALLOW_SANDBOX_IN_PRODUCTION",
   "SUMUP_ENVIRONMENT",
   "SUMUP_SANDBOX_API_KEY",
-  "SUMUP_SANDBOX_MERCHANT_CODE"
+  "SUMUP_SANDBOX_MERCHANT_CODE",
+  "SUMUP_PRODUCTION_API_KEY",
+  "SUMUP_PRODUCTION_MERCHANT_CODE",
+  "SUMUP_PRODUCTION_API_BASE_URL",
+  "SUMUP_API_KEY",
+  "SUMUP_MERCHANT_CODE"
 ] as const;
 
 function withCleanPaymentEnv(run: () => void) {
@@ -58,6 +68,84 @@ test("mantiene Stripe por defecto y falla cerrado ante un proveedor desconocido"
       }),
       []
     );
+  });
+});
+
+function configureBothProviders() {
+  process.env.ONLINE_PAYMENT_PROVIDER = "sumup";
+  process.env.STRIPE_ALTERNATIVE_ENABLED = "true";
+  process.env.STRIPE_SECRET_KEY = "local-stripe-test-key";
+  process.env.SUMUP_ENVIRONMENT = "production";
+  process.env.SUMUP_PRODUCTION_API_KEY = "local-sumup-test-key";
+  process.env.SUMUP_PRODUCTION_MERCHANT_CODE = "LOCALMERCHANT";
+}
+
+const onlineCompany = {
+  allow_pay_on_delivery: false,
+  allow_card_payment: true,
+  allow_bizum_payment: true
+};
+
+test("activa ambas pasarelas solo con la alternativa explícita y SumUp como principal", () => {
+  withCleanPaymentEnv(() => {
+    configureBothProviders();
+    assert.equal(activeOnlinePaymentProvider(), "sumup");
+    assert.equal(publicStripePaymentsEnabled(), true);
+    assert.equal(publicSumUpPaymentsEnabled(), true);
+    assert.equal(publicOnlinePaymentsEnabled(), true);
+    assert.deepEqual(paymentOptionsForCompany(onlineCompany).map((option) => option.method), ["sumup_card", "stripe_card"]);
+    assert.deepEqual(publicCheckoutPaymentOptions().map((option) => option.method), ["sumup_card", "stripe_card"]);
+
+    process.env.STRIPE_ALTERNATIVE_ENABLED = "false";
+    assert.equal(publicStripePaymentsEnabled(), false);
+    assert.deepEqual(paymentOptionsForCompany(onlineCompany).map((option) => option.method), ["sumup_card"]);
+    delete process.env.STRIPE_ALTERNATIVE_ENABLED;
+    assert.deepEqual(paymentOptionsForCompany(onlineCompany).map((option) => option.method), ["sumup_card"]);
+  });
+});
+
+test("Stripe principal sigue ofreciendo solo Stripe aunque existan credenciales de SumUp", () => {
+  withCleanPaymentEnv(() => {
+    configureBothProviders();
+    process.env.ONLINE_PAYMENT_PROVIDER = "stripe";
+    assert.equal(publicSumUpPaymentsEnabled(), false);
+    assert.deepEqual(paymentOptionsForCompany(onlineCompany).map((option) => option.method), ["stripe_card"]);
+  });
+});
+
+test("proveedor desconocido y alternativa mal escrita no habilitan pagos inesperados", () => {
+  withCleanPaymentEnv(() => {
+    configureBothProviders();
+    process.env.STRIPE_ALTERNATIVE_ENABLED = "yes";
+    assert.equal(publicStripePaymentsEnabled(), false);
+    process.env.STRIPE_ALTERNATIVE_ENABLED = "true";
+    process.env.ONLINE_PAYMENT_PROVIDER = "both";
+    assert.equal(publicOnlinePaymentsEnabled(), false);
+    assert.deepEqual(paymentOptionsForCompany(onlineCompany), []);
+  });
+});
+
+test("la disponibilidad exige las credenciales de cada pasarela y puede conservar la otra", () => {
+  withCleanPaymentEnv(() => {
+    configureBothProviders();
+    delete process.env.STRIPE_SECRET_KEY;
+    assert.deepEqual(paymentOptionsForCompany(onlineCompany).map((option) => option.method), ["sumup_card"]);
+    process.env.STRIPE_SECRET_KEY = "local-stripe-test-key";
+    delete process.env.SUMUP_PRODUCTION_API_KEY;
+    assert.equal(publicOnlinePaymentsEnabled(), true);
+    assert.deepEqual(paymentOptionsForCompany(onlineCompany).map((option) => option.method), ["stripe_card"]);
+    delete process.env.STRIPE_SECRET_KEY;
+    assert.deepEqual(paymentOptionsForCompany(onlineCompany), []);
+  });
+});
+
+test("los flags públicos del cliente no pueden habilitar una pasarela desactivada en servidor", () => {
+  withCleanPaymentEnv(() => {
+    configureBothProviders();
+    process.env.STRIPE_ALTERNATIVE_ENABLED = "false";
+    assert.deepEqual(paymentOptionsForCompany({ ...onlineCompany, stripe_payments_enabled: true }).map((option) => option.method), ["sumup_card"]);
+    assert.deepEqual(paymentOptionsForCompany({ ...onlineCompany, allow_card_payment: false }), []);
+    assert.equal(paymentOptionsForCompany({ ...onlineCompany, allow_pay_on_delivery: true, billing_type: "company" })[0].method, "pay_on_delivery");
   });
 });
 
