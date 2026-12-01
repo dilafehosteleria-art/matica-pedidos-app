@@ -44,6 +44,7 @@ import {
   type LocalOrderState
 } from "@/lib/local-ordering";
 import { buildLocalRequestedTimeOptions, timeToMinutes } from "@/lib/local-order-time";
+import { publicPaymentOptions, reconcilePaymentMethod, type PaymentOption } from "@/lib/payment-options";
 import { calculateCartTotals, getSubsidyAmount } from "@/lib/pricing";
 import {
   CUSTOM_SALAD_DESCRIPTION,
@@ -99,44 +100,6 @@ const EMPTY_CUSTOMER: CustomerForm = {
   company_branch_id: ""
 };
 
-function publicPaymentOptions(company: PublicData["company"] | null | undefined): PublicPaymentOption[] {
-  const onlinePaymentsEnabled = Boolean(
-    company?.online_payments_enabled ?? company?.stripe_payments_enabled
-  );
-  const onlinePaymentProvider =
-    company?.online_payment_provider ?? (company?.stripe_payments_enabled ? "stripe" : null);
-  const options: PublicPaymentOption[] = [];
-
-  if (company?.allow_pay_on_delivery) {
-    options.push({
-      method: "pay_on_delivery",
-      label: company.billing_type === "company" ? "Pago a cargo de la empresa" : "Pago a la entrega",
-      description:
-        company.billing_type === "company"
-          ? `Este pedido será facturado a ${company.name}. No necesitas pagar online.`
-          : "Confirmas ahora y pagas en el punto de entrega."
-    });
-  }
-
-  if (onlinePaymentsEnabled && onlinePaymentProvider === "sumup" && company?.allow_card_payment) {
-    options.push({
-      method: "sumup_card",
-      label: "Pago online con SumUp",
-      description: "Completarás el pago con tarjeta a través de SumUp."
-    });
-  }
-
-  if (onlinePaymentsEnabled && onlinePaymentProvider === "stripe" && company?.allow_card_payment) {
-    options.push({
-      method: "stripe_card",
-      label: "Pago online Stripe",
-      description: "Stripe Checkout mostrará tarjeta, Apple Pay, Google Pay y Bizum cuando estén disponibles."
-    });
-  }
-
-  return options;
-}
-
 type SubmitState =
   | { status: "idle" }
   | { status: "loading" }
@@ -149,12 +112,6 @@ type PublicStep = "fulfillment" | "catalog" | "checkout" | "confirmation";
 type RequestedTimeChoice = "now" | string;
 type ProductConfiguration = { product: Product; section: PublicSection };
 type MenuReview = { fields: MenuCourseField[]; replacement?: ProductConfiguration };
-
-type PublicPaymentOption = {
-  method: PaymentMethod;
-  label: string;
-  description: string;
-};
 
 type PaymentStatusPayload = {
   order?: {
@@ -702,6 +659,7 @@ export function BureauVeritasOrderApp({ companySlug = "bureau-veritas" }: { comp
   const previousOrderWindow = useRef<boolean | null>(null);
   const menuRequest = useRef<AbortController | null>(null);
   const orderSubmitting = useRef(false);
+  const paymentSelectionCompany = useRef<string | null>(null);
   const storageKey = `${STORAGE_KEY_PREFIX}:${companySlug}`;
   const catalogLoaded = data !== null;
   const schedule = data?.schedule;
@@ -1091,10 +1049,16 @@ export function BureauVeritasOrderApp({ companySlug = "bureau-veritas" }: { comp
   const paymentOptions = useMemo(() => publicPaymentOptions(data?.company), [data?.company]);
 
   useEffect(() => {
-    if (!paymentOptions.some((option) => option.method === paymentMethod)) {
-      setPaymentMethod(paymentOptions[0]?.method ?? "pay_on_delivery");
-    }
-  }, [paymentMethod, paymentOptions]);
+    const company = data?.company;
+
+    if (!company || company.slug !== companySlug || orderSubmitting.current) return;
+
+    const initializeSelection = paymentSelectionCompany.current !== company.id;
+    paymentSelectionCompany.current = company.id;
+    setPaymentMethod((current) =>
+      reconcilePaymentMethod(initializeSelection ? null : current, company) ?? "pay_on_delivery"
+    );
+  }, [companySlug, data?.company, submitState.status]);
 
   useEffect(() => {
     if (!localOrderingEnabled) {
@@ -2673,7 +2637,7 @@ function CheckoutPanel({
   notes: string;
   setNotes: (value: string) => void;
   updateCustomer: (field: keyof CustomerForm, value: string) => void;
-  paymentOptions: PublicPaymentOption[];
+  paymentOptions: PaymentOption[];
   paymentMethod: PaymentMethod;
   setPaymentMethod: (method: PaymentMethod) => void;
   emailValidationMessage: string;
@@ -2693,6 +2657,11 @@ function CheckoutPanel({
     company?.billing_type === "company" &&
     paymentMethod === "pay_on_delivery";
   const displayTotal = companyPaidOrder ? totals.subtotal : totals.total;
+  const onlinePayment =
+    !companyPaidOrder &&
+    totals.employeeTotal > 0 &&
+    paymentOptions.some((option) => option.method === paymentMethod && option.online);
+  const paymentProviderLabel = paymentMethod === "sumup_card" ? "SumUp" : "Stripe";
   const localFulfillment = isLocalFulfillmentType(fulfillmentType);
   const localArrival = requestedTimeChoice === "now"
     ? `Llegada ahora (${localOrderState.currentTime})`
@@ -2934,11 +2903,12 @@ function CheckoutPanel({
                   >
                     <span className="flex items-start gap-2">
                       <input
-                        className="mt-1 h-4 w-4 accent-matica-green"
+                        className="mt-1 h-4 w-4 accent-matica-green focus-visible:ring-2 focus-visible:ring-matica-green focus-visible:ring-offset-2"
                         type="radio"
                         name="payment_method"
                         value={option.method}
                         checked={paymentMethod === option.method}
+                        disabled={submitState.status === "loading"}
                         onChange={() => setPaymentMethod(option.method)}
                       />
                       <span>
@@ -2986,8 +2956,13 @@ function CheckoutPanel({
             type="button"
           >
             {submitState.status === "loading" ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-            Confirmar pedido
+            {onlinePayment ? `Confirmar y pagar · ${formatCurrency(totals.employeeTotal)}` : "Confirmar pedido"}
           </button>
+          {onlinePayment ? (
+            <p aria-live="polite" className="mt-2 text-center text-xs font-semibold text-matica-ink/60">
+              Continuarás en {paymentProviderLabel} para completar el pago.
+            </p>
+          ) : null}
         </aside>
       </div>
     </section>

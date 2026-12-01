@@ -756,7 +756,8 @@ export async function POST(request: NextRequest) {
           customerEmail,
           orderId: order.id,
           baseUrl,
-          paymentMethod: requestedPaymentMethod
+          paymentMethod: requestedPaymentMethod,
+          allowBizumPayment: selectedCompany.allow_bizum_payment === true
         });
 
         onlineCheckout = stripeSession;
