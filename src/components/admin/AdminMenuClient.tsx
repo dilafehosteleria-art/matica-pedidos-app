@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Loader2, Save } from "lucide-react";
+import { AlertCircle, Loader2, Printer, Save } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AdminGate } from "./AdminGate";
 import { arrayToLines, linesToArray, toDateInputValue } from "@/lib/format";
@@ -53,6 +53,7 @@ function MenuEditor({ pin, clearPin }: { pin: string; clearPin: () => void }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [editingFixedOptions, setEditingFixedOptions] = useState(false);
+  const [printBlocked, setPrintBlocked] = useState(false);
 
   const loadMenu = useCallback(async () => {
     setLoading(true);
@@ -156,6 +157,9 @@ function MenuEditor({ pin, clearPin }: { pin: string; clearPin: () => void }) {
 
   const firstCoursesComplete = cleanCourseFields(form.first_courses).filter(Boolean).length;
   const secondCoursesComplete = cleanCourseFields(form.second_courses).filter(Boolean).length;
+  const canPrint = /^\d{4}-\d{2}-\d{2}$/.test(form.date) &&
+    firstCoursesComplete === FIRST_COURSE_FIELD_COUNT &&
+    secondCoursesComplete === SECOND_COURSE_FIELD_COUNT;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
@@ -271,19 +275,95 @@ function MenuEditor({ pin, clearPin }: { pin: string; clearPin: () => void }) {
               </div>
             ) : null}
 
-            <button
-              className="matica-focus mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-matica-green px-4 font-black text-white disabled:cursor-wait disabled:bg-matica-ink/30 sm:w-auto"
-              disabled={saving}
-              onClick={saveMenu}
-            >
-              {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
-              Guardar menú
-            </button>
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+              <button
+                type="button"
+                className="matica-focus flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-matica-green px-4 font-black text-white disabled:cursor-wait disabled:bg-matica-ink/30 sm:w-auto"
+                disabled={saving}
+                onClick={saveMenu}
+              >
+                {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
+                Guardar menú
+              </button>
+              <button
+                type="button"
+                className="matica-focus flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border border-matica-line bg-white px-4 font-bold text-matica-ink hover:border-matica-green disabled:opacity-50 sm:w-auto"
+                disabled={!canPrint || saving}
+                onClick={() => setPrintBlocked(!openMenuPrint(form))}
+              >
+                <Printer aria-hidden="true" className="h-5 w-5" />
+                Imprimir menú
+              </button>
+            </div>
+            {printBlocked ? (
+              <p role="status" className="mt-2 text-sm text-matica-ink">
+                El navegador bloqueó la vista de impresión. Permite las ventanas emergentes y vuelve a pulsar «Imprimir menú».
+              </p>
+            ) : null}
           </>
         )}
       </div>
     </div>
   );
+}
+
+function openMenuPrint(form: MenuForm) {
+  // Use a separate document so the app's thermal ticket print styles do not apply.
+  const preview = window.open("", "_blank");
+  if (!preview) return false;
+  preview.opener = null;
+  const document = preview.document;
+  document.documentElement.lang = "es";
+  document.title = "Matica · Menú del día";
+  const meta = document.createElement("meta");
+  meta.name = "viewport";
+  meta.content = "width=device-width, initial-scale=1";
+  const style = document.createElement("style");
+  style.textContent = `
+    @page { size: A4 portrait; margin: 18mm; }
+    :root { font: 16px/1.45 system-ui, sans-serif; color: #181818; }
+    body { margin: 0; }
+    main { max-width: 46rem; margin: 0 auto; padding: 1.5rem; }
+    header { border-bottom: 1px solid #222; padding-bottom: .85rem; margin-bottom: 1.65rem; }
+    header p { margin: 0; }
+    h1 { margin: .15rem 0; font-size: 2rem; }
+    h2 { margin: 0 0 .45rem; font-size: 1.3rem; break-after: avoid; }
+    section + section { margin-top: 1.5rem; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { padding: .3rem 0; overflow-wrap: anywhere; break-inside: avoid; }
+    button { font: inherit; margin-top: 1.5rem; padding: .5rem .85rem; cursor: pointer; }
+    @media print { main { padding: 0; max-width: none; } button { display: none; } }
+  `;
+  document.head.append(meta, style);
+
+  function node(tag: string, value?: string) {
+    const element = document.createElement(tag);
+    if (value !== undefined) element.textContent = value;
+    return element;
+  }
+
+  const main = node("main");
+  const header = node("header");
+  const [year, month, day] = form.date.split("-");
+  header.append(node("p", "Matica"), node("h1", "Menú del día"), node("p", `${day}/${month}/${year}`));
+  main.append(header);
+  for (const [heading, courses] of [
+    ["Primeros", form.first_courses],
+    ["Segundos", form.second_courses]
+  ] as const) {
+    const section = node("section");
+    const list = node("ul");
+    for (const course of cleanCourseFields(courses)) list.append(node("li", course));
+    section.append(node("h2", heading), list);
+    main.append(section);
+  }
+  const printButton = node("button", "Imprimir");
+  printButton.addEventListener("click", () => preview.print());
+  main.append(printButton);
+  document.body.replaceChildren(main);
+  preview.focus();
+  preview.print();
+  return true;
 }
 
 function SectionHeader({
