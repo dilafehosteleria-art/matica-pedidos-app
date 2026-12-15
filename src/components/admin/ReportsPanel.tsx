@@ -4,6 +4,7 @@ import { AlertCircle, Download, FileText, Loader2, ReceiptText, RefreshCw, X } f
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatCurrency } from "@/lib/format";
 import type { OrderStatus } from "@/lib/types";
+import { ManualInvoicePanel } from "./ManualInvoicePanel";
 
 const STATUS_OPTIONS: { status: OrderStatus; label: string }[] = [
   { status: "nuevo", label: "Nuevo" },
@@ -218,6 +219,8 @@ export function ReportsPanel({
   const [shortReportDownloading, setShortReportDownloading] = useState(false);
   const [invoiceDownloading, setInvoiceDownloading] = useState(false);
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
+  const [invoiceMode, setInvoiceMode] = useState<"orders" | "manual">("orders");
+  const allowManual = showAdminActions && process.env.NEXT_PUBLIC_MANUAL_INVOICE_PREVIEW === "1";
   const [invoiceDate, setInvoiceDate] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [error, setError] = useState("");
@@ -569,8 +572,8 @@ export function ReportsPanel({
               </button>
               <button
                 className="matica-focus flex min-h-11 items-center justify-center gap-2 rounded-lg border border-matica-green bg-matica-mint px-4 font-black text-matica-green disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={() => setInvoiceModalOpen(true)}
-                disabled={!reportCanRun || loadingOptions}
+                onClick={() => { setInvoiceMode("orders"); setInvoiceModalOpen(true); }}
+                disabled={!allowManual && (!reportCanRun || loadingOptions)}
                 type="button"
               >
                 <ReceiptText className="h-4 w-4" />
@@ -641,12 +644,12 @@ export function ReportsPanel({
       ) : null}
 
       {invoiceModalOpen ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-matica-ink/50 px-4">
-          <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-matica-ink/50 px-4 py-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="invoice-modal-title" onKeyDown={e => { if (e.key === "Escape") setInvoiceModalOpen(false); }} className={`w-full rounded-lg bg-white p-5 shadow-2xl ${invoiceMode === "manual" ? "max-w-2xl" : "max-w-md"}`}>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-xl font-black text-matica-ink">Generar facturas</h3>
-                <p className="mt-1 text-sm font-semibold text-matica-ink/55">Usa los filtros actuales del informe.</p>
+                <h3 id="invoice-modal-title" className="text-xl font-black text-matica-ink">Generar facturas</h3>
+                <p className="mt-1 text-sm font-semibold text-matica-ink/55">{invoiceMode === "orders" ? "Usa los filtros actuales del informe." : "Para servicios que no vienen de los pedidos B2B."}</p>
               </div>
               <button
                 className="matica-focus grid h-10 w-10 place-items-center rounded-lg border border-matica-line bg-white"
@@ -657,6 +660,11 @@ export function ReportsPanel({
                 <X className="h-5 w-5" />
               </button>
             </div>
+            {allowManual && <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Tipo de factura">
+              <button type="button" aria-pressed={invoiceMode === "orders"} onClick={() => setInvoiceMode("orders")} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Desde pedidos</button>
+              <button type="button" aria-pressed={invoiceMode === "manual"} onClick={() => setInvoiceMode("manual")} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Factura manual</button>
+            </div>}
+            {allowManual && invoiceMode === "manual" ? <ManualInvoicePanel authHeaders={authHeaders} /> : <>
             <div className="mt-4 grid gap-3">
               <label className="space-y-1">
                 <span className="text-xs font-black uppercase text-matica-ink/45">Fecha de factura</span>
@@ -687,13 +695,14 @@ export function ReportsPanel({
               <button
                 className="matica-focus inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-matica-green px-4 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-60"
                 type="button"
-                disabled={invoiceDownloading}
+                disabled={invoiceDownloading || !reportCanRun || loadingOptions}
                 onClick={downloadInvoices}
               >
                 {invoiceDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                 Descargar Excel
               </button>
             </div>
+            </>}
           </div>
         </div>
       ) : null}

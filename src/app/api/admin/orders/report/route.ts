@@ -1,3 +1,4 @@
+import { parseInvoice, periodLabel } from "@/lib/manual-invoice";
 import { deflateRawSync } from "node:zlib";
 import { NextRequest, NextResponse } from "next/server";
 import { operationalPaymentLabel, paymentMethodLabel, paymentStatusLabel } from "@/lib/payment-display";
@@ -139,6 +140,7 @@ type ReportAuth =
 
 type DynamicSheet = {
   invoiceTemplate?: boolean;
+  manualPreview?: boolean;
   name: string;
   rows: unknown[][];
   moneyColumns?: number[];
@@ -808,7 +810,7 @@ function invoiceStylesXml() {
     <border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right><top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="19">
+  <cellXfs count="20">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment horizontal="left" vertical="center"/></xf>
@@ -828,6 +830,7 @@ function invoiceStylesXml() {
     <xf numFmtId="164" fontId="6" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyFont="1" applyNumberFormat="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyBorder="1" applyFont="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -853,7 +856,9 @@ function styleIdForCell(rowIndex: number, columnIndex: number, sheet: DynamicShe
   return sheet.moneyColumns?.includes(columnIndex) ? 4 : 3;
 }
 
-function invoiceStyleIdForCell(rowIndex: number, columnIndex: number) {
+function invoiceStyleIdForCell(rowIndex: number, columnIndex: number, manualPreview = false) {
+  if (manualPreview && rowIndex === 13 && columnIndex >= 2 && columnIndex <= 3) return 19;
+  if (manualPreview && rowIndex === 8 && columnIndex === 5) return 8;
   if (rowIndex === 2) {
     if (columnIndex === 1) return 1;
     if (columnIndex >= 4) return 4;
@@ -932,7 +937,7 @@ function styledWorksheetXml(sheet: DynamicSheet) {
 
           const cellRef = `${columnName(columnIndex)}${rowIndex + 1}`;
           const styleId = sheet.invoiceTemplate
-            ? invoiceStyleIdForCell(rowIndex, columnIndex)
+            ? invoiceStyleIdForCell(rowIndex, columnIndex, sheet.manualPreview)
             : styleIdForCell(rowIndex, columnIndex, sheet);
           const style = ` s="${styleId}"`;
 
@@ -1302,39 +1307,7 @@ function createTemplateInvoicesWorkbook(
         ["", "", "", "", "", "", "", "", ""],
         ["", "", "", "TOTAL FACTURA", "", "", "", totalWithVat, ""]
       ];
-      const detailMerges = Array.from({ length: 14 }, (_, detailIndex) => `C${detailIndex + 14}:D${detailIndex + 14}`);
-
-      return {
-        invoiceTemplate: true,
-        name: recipients.length === 1 ? "Factura" : sanitizeSheetName(branch.name, `Factura ${index + 1}`),
-        rows,
-        widths: [10.5, 10.5, 10.5, 23, 10.5, 10.5, 10.5, 10.5, 12.3, 10.5],
-        merges: [
-          "B3:D4",
-          "E3:I3",
-          "E4:I4",
-          "C5:D5",
-          "E5:I5",
-          "C6:D6",
-          "C8:E8",
-          "C9:D9",
-          "F9:I11",
-          "C10:D10",
-          "C11:D11",
-          "C13:D13",
-          ...detailMerges,
-          "B28:C28",
-          "B29:C35",
-          "D35:G35",
-          "H35:I35"
-        ],
-        printArea: "B3:I35",
-        rowHeights: [
-          24.8, 17.5, 17.5, 17.5, 17.5, 17.5, 21, 17.5, 17.5, 17.5, 17.5, 12.8,
-          ...Array.from({ length: 22 }, () => 15.5),
-          21
-        ]
-      };
+      return invoiceTemplateSheet(recipients.length === 1 ? "Factura" : sanitizeSheetName(branch.name, `Factura ${index + 1}`), rows);
     });
 
   return createDynamicWorkbook(sheets.length ? sheets : [{
@@ -1343,6 +1316,42 @@ function createTemplateInvoicesWorkbook(
     headerRows: [0],
     widths: [70]
   }]);
+}
+
+function invoiceTemplateSheet(name: string, rows: unknown[][]): DynamicSheet {
+  const detailMerges = Array.from({ length: 14 }, (_, detailIndex) => `C${detailIndex + 14}:D${detailIndex + 14}`);
+
+  return {
+    invoiceTemplate: true,
+    name,
+    rows,
+    widths: [10.5, 10.5, 10.5, 23, 10.5, 10.5, 10.5, 10.5, 12.3, 10.5],
+    merges: [
+      "B3:D4",
+      "E3:I3",
+      "E4:I4",
+      "C5:D5",
+      "E5:I5",
+      "C6:D6",
+      "C8:E8",
+      "C9:D9",
+      "F9:I11",
+      "C10:D10",
+      "C11:D11",
+      "C13:D13",
+      ...detailMerges,
+      "B28:C28",
+      "B29:C35",
+      "D35:G35",
+      "H35:I35"
+    ],
+    printArea: "B3:I35",
+    rowHeights: [
+      24.8, 17.5, 17.5, 17.5, 17.5, 17.5, 21, 17.5, 17.5, 17.5, 17.5, 12.8,
+      ...Array.from({ length: 22 }, () => 15.5),
+      21
+    ]
+  };
 }
 
 function slugify(value: string) {
@@ -1434,6 +1443,65 @@ async function getReportOrders(supabase: NonNullable<ReturnType<typeof getSupaba
       })),
     error
   };
+}
+
+function manualPreviewAccess(request: NextRequest) {
+  if (process.env.MANUAL_INVOICE_PREVIEW !== "1" || process.env.NEXT_PUBLIC_MANUAL_INVOICE_PREVIEW !== "1") {
+    return NextResponse.json({ error: "No disponible." }, { status: 404 });
+  }
+  if (!process.env.ADMIN_PIN || request.headers.get("x-admin-pin") !== process.env.ADMIN_PIN) {
+    return NextResponse.json({ error: "No autorizado." }, { status: 401 });
+  }
+  return null;
+}
+
+export async function POST(request: NextRequest) {
+  const denied = manualPreviewAccess(request);
+  if (denied) return denied;
+  if (request.nextUrl.searchParams.get("mode") === "manual_check") {
+    return NextResponse.json({ available: true }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (request.nextUrl.searchParams.get("mode") !== "manual_xlsx") {
+    return NextResponse.json({ error: "Operación no disponible." }, { status: 404 });
+  }
+  const input = parseInvoice(await request.json().catch(() => null));
+  if (!input) return NextResponse.json({ error: "Revisa los datos de la factura." }, { status: 400 });
+  const { customer, issueDate, period, concept, gross, base, tax, rate } = input;
+  const emptyRow = () => ["", "", "", "", "", "", "", "", ""];
+  const rows: unknown[][] = [
+    emptyRow(), emptyRow(),
+    ["", "PRUEBA", "", "", "DILAFE HOSTELERIA, S.L."],
+    ["", "", "", "", "Av. de la Industria 37"],
+    ["", "Número:", "NO EMITIDA", "", "28108 Alcobendas, Madrid"],
+    ["", "Fecha:", invoiceDateLabel(issueDate), "", "", "", "", "NIF", "B87896429"],
+    emptyRow(),
+    ["", "Cliente:", customer.name, "", "", "Período facturado"],
+    ["", "Domicilio:", customer.address, "", "", periodLabel(period) || "No indicado"],
+    ["", "Ciudad:", customer.city],
+    ["", "N.I.F.:", customer.nif],
+    emptyRow(),
+    ["", "Código", "Artículo", "", "Unidades", "Precio Un.", "Subtotal", "% IVA", "Total con IVA"],
+    ["", 1, concept, "", 1, base, base, rate, gross],
+    ...Array.from({ length: 13 }, emptyRow),
+    ["", "Forma de pago", "", "Subtotal", "", "", "", "", gross],
+    ["", customer.payment, "", "Descuento", "", "", "", "", 0],
+    ["", "", "", "Base Imponible", "", "", "", "", base],
+    ["", "", "", "I.V.A.", "", "", rate, "", ""],
+    ["", "", "", "", 0, 0, tax, "", tax],
+    ["", "", "", "Recargo Equivalencia", "", "", "", "", 0],
+    emptyRow(),
+    ["", "", "", "TOTAL FACTURA", "", "", "", gross, ""]
+  ];
+  const sheet = invoiceTemplateSheet("Factura de prueba", rows);
+  sheet.manualPreview = true;
+  if (sheet.rowHeights) sheet.rowHeights[13] = 78;
+  return new NextResponse(new Uint8Array(createDynamicWorkbook([sheet])), {
+    headers: {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": 'attachment; filename="factura-manual-prueba.xlsx"',
+      "Cache-Control": "no-store"
+    }
+  });
 }
 
 export async function GET(request: NextRequest) {

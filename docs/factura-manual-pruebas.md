@@ -1,0 +1,28 @@
+# Factura manual de Matica · Entorno de pruebas
+
+**Entrada:** Admin → Informes → Generar facturas → Factura manual. La opción «Desde pedidos» sigue funcionando como antes. El portal de empresas no tiene acceso a la opción manual.
+
+1. Elegir un cliente de ejemplo o pulsar «Nuevo cliente». Usar únicamente datos ficticios.
+2. Introducir fecha de emisión, mes de facturación (opcional), importe total con IVA y tipo de IVA.
+3. El concepto habitual rellena el mes usando el marcador `{periodo}`. Cambiar la fecha de emisión no modifica ese mes. Editar el concepto manualmente lo fija solo para la factura actual, incluso si luego cambia el período. «Restaurar concepto habitual» vuelve al texto propuesto. «Guardar como concepto habitual» es explícito; conserva el marcador dinámico si el texto contiene el mes y año actual (por ejemplo, Noviembre-2026).
+4. Revisar los importes y descargar el Excel de prueba o elegir «Guardar como PDF» desde el diálogo de impresión.
+
+Esta variante utiliza almacenamiento local solo para datos ficticios y aviso de una copia previa del mismo cliente y mes. No es un registro de facturas ni comparte clientes entre navegadores. No reserva número, emite, contabiliza, modifica pedidos, ni envía documentos. El Excel y la impresión se identifican como pruebas. El endpoint de exportación exige el PIN de administración y que las dos variables de pruebas estén activadas.
+
+## Arranque aislado
+
+```sh
+npm ci
+ADMIN_PIN=351824 NEXT_PUBLIC_MANUAL_INVOICE_PREVIEW=1 MANUAL_INVOICE_PREVIEW=1 npm run dev -- --hostname 127.0.0.1 --port 3847
+```
+
+Entrar en http://127.0.0.1:3847/admin/informes con ese PIN ficticio. No conectar con Supabase real; el resto de informes indicará que falta configurar Supabase, pero el flujo manual funciona. El PIN de arriba no se debe usar en un servicio público. No configurar las variables de pruebas en producción.
+
+```sh
+npm test
+npm run typecheck
+npm run build
+TEST_ADMIN_PIN=351824 CHROMIUM=/ruta/a/chromium python integration-test/manual_invoice_preview.py
+```
+
+Para pasar a un uso ordinario: registro de clientes en servidor con permisos, numeración coordinada y registro inmutable de emisión, cotejo con las facturas simplificadas de Ágora y validación del tratamiento contable y fiscal. No conectar esta versión directamente al proceso de emisión.
