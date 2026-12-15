@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Loader2, Printer, Save } from "lucide-react";
+import { AlertCircle, FileDown, Loader2, Printer, Save } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AdminGate } from "./AdminGate";
 import { arrayToLines, linesToArray, toDateInputValue } from "@/lib/format";
@@ -54,6 +54,8 @@ function MenuEditor({ pin, clearPin }: { pin: string; clearPin: () => void }) {
   const [error, setError] = useState("");
   const [editingFixedOptions, setEditingFixedOptions] = useState(false);
   const [printBlocked, setPrintBlocked] = useState(false);
+  const [exportingWord, setExportingWord] = useState(false);
+  const [wordError, setWordError] = useState(false);
 
   const loadMenu = useCallback(async () => {
     setLoading(true);
@@ -153,6 +155,33 @@ function MenuEditor({ pin, clearPin }: { pin: string; clearPin: () => void }) {
       ...current,
       [type]: current[type].map((course, courseIndex) => (courseIndex === index ? value : course))
     }));
+  }
+
+  async function exportWord() {
+    setExportingWord(true);
+    setWordError(false);
+    try {
+      const [{ Packer }, { createMenuWord, menuWordFilename }] = await Promise.all([
+        import("docx"),
+        import("@/lib/menu-word")
+      ]);
+      const file = await Packer.toBlob(createMenuWord(form));
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = menuWordFilename(form.date);
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      }
+    } catch {
+      setWordError(true);
+    } finally {
+      setExportingWord(false);
+    }
   }
 
   const firstCoursesComplete = cleanCourseFields(form.first_courses).filter(Boolean).length;
@@ -275,7 +304,7 @@ function MenuEditor({ pin, clearPin }: { pin: string; clearPin: () => void }) {
               </div>
             ) : null}
 
-            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <button
                 type="button"
                 className="matica-focus flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-matica-green px-4 font-black text-white disabled:cursor-wait disabled:bg-matica-ink/30 sm:w-auto"
@@ -294,7 +323,21 @@ function MenuEditor({ pin, clearPin }: { pin: string; clearPin: () => void }) {
                 <Printer aria-hidden="true" className="h-5 w-5" />
                 Imprimir menú
               </button>
+              <button
+                type="button"
+                className="matica-focus flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border border-matica-line bg-white px-4 font-bold text-matica-ink hover:border-matica-green disabled:opacity-50 sm:w-auto"
+                disabled={!canPrint || saving || exportingWord}
+                onClick={exportWord}
+              >
+                {exportingWord ? <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" /> : <FileDown aria-hidden="true" className="h-5 w-5" />}
+                {exportingWord ? "Generando Word…" : "Exportar a Word"}
+              </button>
             </div>
+            {wordError ? (
+              <p role="alert" className="mt-2 text-sm text-red-700">
+                No se pudo generar el documento. Vuelve a pulsar «Exportar a Word».
+              </p>
+            ) : null}
             {printBlocked ? (
               <p role="status" className="mt-2 text-sm text-matica-ink">
                 El navegador bloqueó la vista de impresión. Permite las ventanas emergentes y vuelve a pulsar «Imprimir menú».
