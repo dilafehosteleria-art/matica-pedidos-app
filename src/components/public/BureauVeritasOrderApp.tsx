@@ -366,7 +366,11 @@ function metadataLabel(metadata?: Record<string, string>) {
 
   return Object.entries(metadata)
     .filter(([key, value]) => Boolean(value) && !key.startsWith("_") && key !== "display_name")
-    .map(([key, value]) => `${formatMetadataKey(key)}: ${normalizeOrderOptionValue(key, value)}`)
+    .map(([key, value]) => {
+      const selection = normalizeOrderOptionValue(key, value);
+      if (key === "sides" && !/[,\r\n]/.test(selection)) return `Guarnición doble: ${selection}`;
+      return `${formatMetadataKey(key)}: ${selection}`;
+    })
     .join(" · ");
 }
 
@@ -401,17 +405,6 @@ function grillDrinkOrDessertOptions(_menu: DailyMenu | null) {
 
 function halfMenuSecondCourseLabels(menu: DailyMenu | null) {
   return menuSecondCourseOptions(menu).map((option) => option.label);
-}
-
-function exactMultiGroup(key: string, label: string, count: number, options: Option[]): ConfigGroup {
-  return {
-    key,
-    label,
-    type: "multi",
-    min: count,
-    max: count,
-    options
-  };
 }
 
 function buildCartItem(
@@ -588,11 +581,14 @@ function getConfigSpec(
   if (section.kind === "grill") {
     return {
       title: "Platos combinados Matica",
-      lead: "Escoge una proteína, dos guarniciones y bebida o postre. Incluye un huevo frito. Pan opcional.",
+      lead: "Escoge una proteína, una o dos guarniciones y bebida o postre. Si eliges una guarnición, te ponemos doble ración. Incluye un huevo frito. Pan opcional.",
       included: ["1 huevo frito"],
       groups: [
         { key: "main_protein", label: "Proteína principal", type: "single", options: GRILL_PROTEIN_OPTIONS },
-        exactMultiGroup("sides", "Guarnición", 2, GRILL_SIDE_OPTIONS),
+        {
+          key: "sides", label: "Guarniciones", type: "multi", min: 1, max: 2,
+          instruction: "Elige una (doble ración) o dos diferentes.", options: GRILL_SIDE_OPTIONS
+        },
         { key: "drink_or_dessert", label: "Bebida o postre", type: "single", options: grillDrinkOrDessertOptions(menu) },
         { key: "bread", label: "¿Quieres pan?", type: "single", options: [{ label: "Sí" }, { label: "No" }] }
       ]

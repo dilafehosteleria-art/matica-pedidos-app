@@ -363,3 +363,20 @@ test("pedido solo de bebidas conserva cantidades y el nombre elegido",()=>{
   assert.match(ticket,/COMPLEMENTOS\n2x Naranja/);
   assert.doesNotMatch(ticket,/Escoge tu bebida|PRODUCTOS/);
 });
+
+test("combinados: una guarnición es doble y dos distintas se conservan; los dos postres van juntos", () => {
+  const order = baseOrder({ fulfillment_type: "delivery" });
+  const template = order.order_items[0];
+  order.order_items = [
+    { ...template, id: "single-side", name: "Platos combinados Matica",
+      metadata: { main_protein: "Lomo", sides: "Arroz jazmín", drink_or_dessert: "Plátano", bread: "No" } },
+    { ...template, id: "double-side", name: "Platos combinados Matica",
+      metadata: { main_protein: "Pollo", sides: "Arroz jazmín, Verduras", bread: "Sí" } },
+    { ...template, id: "extra-dessert", name: "Escoge tu postre",
+      metadata: { categoria: "Postres", dessert: "Cookie" } }
+  ];
+  const ticket = buildThermalOrderPlainText(order);
+  assert.match(ticket, /GUARNICION DOBLE\n> Arroz jazmin[\s\S]*GUARNICIONES\n> Arroz jazmin\n> Verduras/);
+  assert.match(ticket, /COMPLEMENTOS\nPlatano\nCookie\nPan/);
+  assert.doesNotMatch(ticket, /Escoge tu postre|PAN\n>|> No/);
+});

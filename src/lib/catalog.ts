@@ -450,7 +450,7 @@ export function buildPublicCatalogSections(categories: Category[], products: Pro
       case "grill":
         return compactProducts([
           (() => {
-            const description = "Plato combinado con huevo frito, dos guarniciones, bebida o postre y pan opcional.";
+            const description = "Plato combinado con huevo frito, una o dos guarniciones (doble ración si eliges una), bebida o postre y pan opcional.";
             const product = cloneCatalogProduct(pick(grill, (p) => normalizeCatalogText(p.name).includes("plato")), {
               name: "Platos combinados Matica",
               description,

@@ -115,7 +115,11 @@ export function metadataEntryValues(entry: Pick<MetadataEntry, "value" | "values
 }
 
 export function orderItemOptionLines(metadata?: Record<string, string> | null): MetadataEntry[] {
-  return buildOrderItemOptionLines(metadata);
+  return buildOrderItemOptionLines(metadata).map((entry) =>
+    entry.key === "sides" && entry.values.length === 1
+      ? { ...entry, label: "Guarnición doble" }
+      : entry
+  );
 }
 
 const catalogCategory=new Map(CATEGORIES.map(c=>[c.id,c.slug]));

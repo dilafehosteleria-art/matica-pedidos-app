@@ -16,10 +16,11 @@ order=dict(id="12345678-1234-4000-8000-123456789abc",created_at="2026-12-16T09:3
  item(1,"Escoge tu bebida",{"categoria":"Bebidas","drink":"Coca Cola Zero"}),
  item(2,"Menú del día",{"first_course":"Sopa","second_course":"Pollo","side":"Arroz","drink_or_dessert":"Flan","bread":"Sí","cutlery":"Si (+0,20 €)"}),
  item(3,"Escoge tu bebida",{"categoria":"Bebidas","drink":"Agua mineral"}),
- item(4,"Platos combinados Matica",{"main_protein":"Lomo","sides":"Arroz, Verduras","bread":"No"})
+ item(4,"Platos combinados Matica",{"main_protein":"Lomo","sides":"Arroz","bread":"No"}),
+ item(5,"Escoge tu postre",{"categoria":"Postres","dessert":"Cookie"})
 ])
 with sync_playwright() as p:
- browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM","/usr/bin/chromium"),args=["--no-sandbox"])
+ browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM") or ("/usr/bin/chromium" if Path("/usr/bin/chromium").is_file() else None),args=["--no-sandbox"])
  for viewport in ({"width":1280,"height":920},{"width":390,"height":844}):
   ctx=browser.new_context(viewport=viewport)
   page=ctx.new_page()
@@ -37,7 +38,8 @@ with sync_playwright() as p:
    grill.get_by_role("button",name="Elegir",exact=True).click()
    page.get_by_text("Lomo de cerdo a la parrilla",exact=True).click()
    page.get_by_text("Arroz jazmín",exact=True).click()
-   page.get_by_text("Patata frita",exact=True).click()
+   expect(page.get_by_text("Elige una (doble ración) o dos diferentes.",exact=True)).to_be_visible()
+   if answer == "No": page.get_by_text("Patata frita",exact=True).click()
    page.wait_for_timeout(350)
    if not page.locator('input[name="drink_or_dessert"]').count():
     try: page.get_by_role("button",name="Siguiente",exact=True).click(timeout=1500)
@@ -53,13 +55,19 @@ with sync_playwright() as p:
   page.get_by_role("button",name=re.compile("Ver carrito, 2 productos")).click()
   expect(page.get_by_text(re.compile(r"Pan:\s*Sí"),exact=False)).to_be_visible()
   expect(page.get_by_text(re.compile(r"Pan:\s*No"),exact=False)).to_be_visible()
+  expect(page.get_by_text(re.compile(r"Guarnición doble:\s*Arroz jazmín"))).to_be_visible()
   page.add_init_script('localStorage.setItem("matica:admin:pin","pruebas")')
   page.route("**/api/admin/orders/"+order["id"],lambda route:route.fulfill(json={"order":order}))
+  page.route("**/api/admin/orders",lambda route:route.fulfill(json={"orders":[order]}))
+  page.goto(origin+"/admin/pedidos")
+  extras=page.get_by_role("region",name="Complementos")
+  expect(extras.get_by_role("listitem")).to_have_text(["Flan","Cookie","Coca Cola Zero","Agua mineral","Pan","Cubierto"])
+  expect(page.get_by_text("Guarnición doble",exact=True)).to_be_visible()
   page.goto(origin+"/admin/pedidos/"+order["id"]+"/ticket")
   ticket=page.locator(".ticket-print-ticket")
   expect(ticket).to_be_visible()
   text=ticket.inner_text()
-  assert re.search(r"COMPLEMENTOS\s+Flan\s+Coca Cola Zero\s+Agua mineral\s+Pan\s+Cubierto",text),text
+  assert re.search(r"COMPLEMENTOS\s+Flan\s+Cookie\s+Coca Cola Zero\s+Agua mineral\s+Pan\s+Cubierto",text),text
   assert "Escoge tu bebida" not in text and "NO" not in text.split("COMPLEMENTOS")[1].split("Subtotal")[0], text
   assert text.index("Lomo")<text.index("COMPLEMENTOS")
   page.pdf(path=str(out/f"ticket-{viewport['width']}.pdf"), width="80mm",height="310mm",print_background=True)
