@@ -1,5 +1,6 @@
 "use client";
 
+import { INVOICE_COMMENT_MAX } from "@/lib/manual-invoice";
 import { InvoiceRegister } from "./InvoiceRegister";
 import type { Register } from "@/lib/invoice-register";
 import { AlertCircle, Download, FileText, Loader2, ReceiptText, RefreshCw, X } from "lucide-react";
@@ -226,6 +227,7 @@ export function ReportsPanel({
   const allowManual = showAdminActions && process.env.NEXT_PUBLIC_MANUAL_INVOICE_PREVIEW === "1";
   const [invoiceDate, setInvoiceDate] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [invoiceComment,setInvoiceComment]=useState("");
   const [error, setError] = useState("");
 
   const loadReportOptions = useCallback(async () => {
@@ -308,9 +310,9 @@ export function ReportsPanel({
     setReportLoading(false);
   }
 
-  async function downloadBlob(params: URLSearchParams, fallbackError: string) {
+  async function downloadBlob(params: URLSearchParams, fallbackError: string, extraHeaders:Record<string,string>={}) {
     const response = await fetch(reportUrl(endpoint, params), {
-      headers: authHeaders
+      headers: {...authHeaders,...extraHeaders}
     });
 
     if (response.status === 401) {
@@ -361,7 +363,7 @@ export function ReportsPanel({
 
     params.set("invoice_date", invoiceDate);
     params.set("invoice_number", invoiceNumber.trim());
-    const ok = await downloadBlob(params, "No se pudieron generar las facturas.");
+    const ok = await downloadBlob(params, "No se pudieron generar las facturas.", invoiceComment.trim()?{"x-invoice-comment":encodeURIComponent(invoiceComment)}:{});
     setInvoiceDownloading(false);
 
     if (ok) {
@@ -370,7 +372,7 @@ export function ReportsPanel({
   }
 
   async function bureauDemo(){
-    const r=await fetch("/api/admin/orders/report?mode=bureau_pdf_demo",{method:"POST",headers:authHeaders}).catch(()=>null);
+    const r=await fetch("/api/admin/orders/report?mode=bureau_pdf_demo",{method:"POST",headers:{...authHeaders,"Content-Type":"application/json"},body:JSON.stringify({comment:invoiceComment})}).catch(()=>null);
     if(!r?.ok){setError("No se pudo descargar la muestra de Bureau Veritas.");return;}
     const link=document.createElement("a"),url=URL.createObjectURL(await r.blob());
     link.href=url;link.download="Factura-Bureau-Veritas-prueba.pdf";link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
@@ -582,7 +584,7 @@ export function ReportsPanel({
               </button>
               <button
                 className="matica-focus flex min-h-11 items-center justify-center gap-2 rounded-lg border border-matica-green bg-matica-mint px-4 font-black text-matica-green disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={() => { setInvoiceMode("orders"); setInvoiceModalOpen(true); }}
+                onClick={() => { setInvoiceMode("orders"); setInvoiceComment(""); setInvoiceModalOpen(true); }}
                 disabled={!allowManual && (!reportCanRun || loadingOptions)}
                 type="button"
               >
@@ -695,6 +697,7 @@ export function ReportsPanel({
                 />
               </label>
             </div>
+            {allowManual && <label className="mt-3 grid gap-1 text-sm font-bold">Comentarios (opcional)<textarea className="w-full rounded-lg border border-matica-line px-3 py-2" rows={2} maxLength={INVOICE_COMMENT_MAX} value={invoiceComment} onChange={e=>setInvoiceComment(e.target.value)} /></label>}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 className="matica-focus min-h-11 rounded-lg border border-matica-line bg-white px-4 text-sm font-black text-matica-ink"

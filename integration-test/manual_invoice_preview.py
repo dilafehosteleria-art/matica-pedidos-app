@@ -38,6 +38,8 @@ with sync_playwright() as p:
         page.get_by_label("Fecha de emisión").fill("2026-12-15")
         page.get_by_label("Período facturado (mes)").fill("2026-11")
         concept = page.get_by_label("Concepto", exact=True)
+        comments=page.get_by_label("Comentarios (opcional)",exact=True)
+        expect(comments).to_have_value("")
         expect(concept).to_have_value("Servicios de Catering Noviembre-2026")
         page.get_by_label("Fecha de emisión").fill("2027-01-05")
         expect(concept).to_have_value("Servicios de Catering Noviembre-2026")
@@ -61,7 +63,8 @@ with sync_playwright() as p:
                 return "".join(root.find(f".//m:c[@r='{ref}']", ns).itertext())
             assert cell("B3") == "FACTURA" and cell("C5") == "NO EMITIDA"
             assert cell("C14") == "Catering puntual <empresa> & Navidad"
-            assert cell("F9") == "Noviembre-2026" and cell("C6") == "5 de enero de 2027"
+            assert cell("F8") == "Comentarios" and cell("F9") == "" and cell("B7") == "Período: Noviembre-2026"
+            assert cell("C6") == "5 de enero de 2027"
             assert [float(cell(ref)) for ref in ("I30", "I32", "H35")] == [305.45, 30.55, 336]
             assert not root.findall(".//m:f", ns)
         expect(page.get_by_text("Ya preparaste una copia", exact=False)).to_be_visible()
@@ -72,6 +75,26 @@ with sync_playwright() as p:
         txt=subprocess.check_output(["pdftotext","-layout",str(pdf),"-"],text=True)
         for expected in ("PRUEBA", "Noviembre-2026", "Catering puntual <empresa> & Navidad", "305,45", "336,00", "TOTAL FACTURA"):
             assert expected in txt, (expected,txt)
+        assert "Comentarios" in txt and "Recepción principal" not in txt
+        comments.fill("Entrega en recepción principal.\nAvisar a administración.")
+        page.get_by_role("button", name="Ver vista previa").click()
+        with page.expect_download() as downloaded:
+            page.get_by_role("button",name="Descargar PDF de prueba").click()
+        notes_pdf=OUT / f"manual-con-comentarios-{viewport['width']}.pdf"
+        downloaded.value.save_as(notes_pdf)
+        txt=subprocess.check_output(["pdftotext","-layout",str(notes_pdf),"-"],text=True)
+        assert "Entrega en recepción principal." in txt and "Avisar a administración." in txt
+        with page.expect_download() as downloaded:
+            page.get_by_role("button",name="Descargar Excel de prueba").click()
+        notes_xlsx=OUT / f"manual-con-comentarios-{viewport['width']}.xlsx"
+        downloaded.value.save_as(notes_xlsx)
+        with ZipFile(notes_xlsx) as workbook:
+            root=ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+            assert "Entrega en recepción principal.\nAvisar a administración." in cell("F9")
+        page.get_by_label("Cliente",exact=True).select_option("restaurante-demo")
+        expect(comments).to_have_value("")
+        page.get_by_label("Cliente",exact=True).select_option("catering-demo")
+        concept.fill("Catering puntual <empresa> & Navidad")
         page.get_by_role("button", name="Restaurar concepto habitual").click()
         expect(concept).to_have_value("Servicios de Catering Noviembre-2026")
         concept.fill("Comidas de empresa Noviembre-2026")
@@ -127,12 +150,14 @@ with sync_playwright() as p:
             assert "Servicio Delivery del 21/10/26 al 20/11/26" in icf_text and "4082,70" in icf_text.replace(".", "").replace(" ", ""),icf_text
             assert "registro-hunter" not in page.evaluate("JSON.stringify(localStorage)")
         page.get_by_role("button",name="Desde pedidos").click()
+        expect(comments).to_have_value("")
+        comments.fill("Validar con administración.")
         with page.expect_download() as downloaded:
             page.get_by_role("button",name="Ver muestra Bureau Veritas (datos de prueba)").click()
         bv=OUT / f'bv_{viewport["width"]}.pdf'
         downloaded.value.save_as(bv)
         txt=subprocess.check_output(["pdftotext","-layout",str(bv),"-"],text=True)
-        for expected in ("MEDIOS MENUS NOV-2026", "MENUS DIARIOS NOV-2026", "220,50", "200,45", "20,05"):
+        for expected in ("MEDIOS MENUS NOV-2026", "MENUS DIARIOS NOV-2026", "220,50", "200,45", "20,05", "Validar con administración."):
             assert expected in txt, (expected, txt)
         ctx.close()
         print(f"OK: flujo completo de factura manual, {viewport['width']} px")

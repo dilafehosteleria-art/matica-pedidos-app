@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 
 export type InvoiceDocument = {
   number: string; date: string; name: string; nif: string; address: string; city: string;
-  period: string; payment: string; test: boolean; priceIncludesVat?: boolean;
+  period: string; comment?: string; payment: string; test: boolean; priceIncludesVat?: boolean;
   lines: { code: string; concept: string; quantity?: number; unit?: number; subtotal: number; rate: number; gross: number }[];
   base: number; tax: number; rate: number; gross: number;
 };
@@ -58,19 +58,22 @@ export async function buildInvoicePdf(d: InvoiceDocument) {
     draw("Número:",x,132,10,bold); draw(d.number || "Sin asignar",124,132,10);
     draw("Fecha:",x,154,10,bold); draw(d.date,124,154,10);
     const customer = [["Cliente:",d.name],["Domicilio:",d.address],["Ciudad:",d.city],["N.I.F.:",d.nif]];
-    let yc=195;
+    draw(d.period,x,174,9);
+    const top=190;
+    let yc=top+22;
     const wrapped=custRows();
     function custRows(){return customer.map(([k,v])=>({k,values:wrap(v,229,normal,9)}));}
-    const custHeight=Math.max(102,wrapped.reduce((acc,r)=>acc+Math.max(1,r.values.length)*12+7,0)+16);
-    edge(x,173,310,custHeight); edge(x+310,173,width-310,custHeight);
+    const comment=(d.comment||"").split("\n").flatMap(line=>line?wrap(line,width-331,normal,9):[""]);
+    const custHeight=Math.max(102,wrapped.reduce((acc,r)=>acc+Math.max(1,r.values.length)*12+7,0)+16,39+comment.length*12);
+    edge(x,top,310,custHeight); edge(x+310,top,width-310,custHeight);
     for(const row of wrapped){
       draw(row.k,x+10,yc,9,bold);
       row.values.forEach((v,i)=>draw(v,x+70,yc+i*12));
       yc+=Math.max(1,row.values.length)*12+7;
     }
-    draw("Comentarios",x+320,195,9,bold);
-    wrap(d.period,width-331,normal,9).forEach((v,i)=>draw(v,x+320,217+i*12));
-    let y=173+custHeight+29, cx=x;
+    draw("Comentarios",x+320,top+22,9,bold);
+    comment.forEach((v,i)=>draw(v,x+320,top+42+i*12));
+    let y=top+custHeight+29, cx=x;
     headers.forEach((v,i)=>{edge(cx,y,cols[i],23,true);label(v,cx,y+15,cols[i],false,bold);cx+=cols[i];});
     y+=23;
     const minGridEnd=y+208;

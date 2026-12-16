@@ -1,7 +1,7 @@
 import { createDecipheriv, createHash } from "node:crypto";
 import { buildInvoicePdf, type InvoiceDocument } from "@/lib/invoice-document";
 import { parseRegister, registerTotals } from "@/lib/invoice-register";
-import { parseInvoice, periodLabel } from "@/lib/manual-invoice";
+import { parseInvoice, parseInvoiceComment, periodLabel } from "@/lib/manual-invoice";
 import { deflateRawSync, gunzipSync } from "node:zlib";
 import { NextRequest, NextResponse } from "next/server";
 import { operationalPaymentLabel, paymentMethodLabel, paymentStatusLabel } from "@/lib/payment-display";
@@ -159,6 +159,7 @@ type DynamicSheet = {
 type InvoiceInput = {
   invoiceDate: string;
   invoiceNumber: string;
+  comment?: string;
 };
 
 const INVOICE_VAT_RATE = 0.1;
@@ -861,7 +862,8 @@ function styleIdForCell(rowIndex: number, columnIndex: number, sheet: DynamicShe
 
 function invoiceStyleIdForCell(rowIndex: number, columnIndex: number, manualPreview = false) {
   if (manualPreview && (rowIndex === 13 || rowIndex === 14) && columnIndex >= 2 && columnIndex <= 3) return 19;
-  if (manualPreview && rowIndex === 8 && columnIndex === 5) return 8;
+  if (rowIndex === 8 && columnIndex === 5) return 19;
+  if (manualPreview && rowIndex === 6 && columnIndex === 1) return 3;
   if (rowIndex === 2) {
     if (columnIndex === 1) return 1;
     if (columnIndex >= 4) return 4;
@@ -1294,7 +1296,7 @@ function createTemplateInvoicesWorkbook(
         ["", "Fecha:", invoiceDateLabel(input.invoiceDate), "", "", "", "", "NIF", "B87896429"],
         ["", "", "", "", "", "", "", "", ""],
         ["", "Cliente:", fiscalName, "", "", "Comentarios", "", "", ""],
-        ["", "Domicilio:", branch.fiscal_address ?? "", "", "", "", "", "", ""],
+        ["", "Domicilio:", branch.fiscal_address ?? "", "", "", input.comment ?? "", "", "", ""],
         ["", "Ciudad:", [branch.fiscal_postal_code?.trim(), branch.fiscal_city?.trim()].filter(Boolean).join(", "), "", "", "", "", "", ""],
         ["", "N.I.F.:", branch.tax_id ? `CIF: ${branch.tax_id}` : "", "", "", "", "", "", ""],
         ["", "", "", "", "", "", "", "", ""],
@@ -1310,7 +1312,9 @@ function createTemplateInvoicesWorkbook(
         ["", "", "", "", "", "", "", "", ""],
         ["", "", "", "TOTAL FACTURA", "", "", "", totalWithVat, ""]
       ];
-      return invoiceTemplateSheet(recipients.length === 1 ? "Factura" : sanitizeSheetName(branch.name, `Factura ${index + 1}`), rows);
+      const sheet=invoiceTemplateSheet(recipients.length === 1 ? "Factura" : sanitizeSheetName(branch.name, `Factura ${index + 1}`), rows);
+      if(input.comment && sheet.rowHeights) sheet.rowHeights[8]=47;
+      return sheet;
     });
 
   return createDynamicWorkbook(sheets.length ? sheets : [{
@@ -1479,7 +1483,7 @@ function bureauDocument(input: InvoiceInput, c: InvoiceDocument, groups: {type:s
     return {code:String(i+1),concept:invoiceArticle(g.type,filters),quantity:g.quantity,
       unit:g.quantity>0?roundMoney(g.amount/g.quantity):undefined,subtotal,rate:INVOICE_VAT_RATE,gross:amount/100};
   });
-  return {...c,number:input.invoiceNumber,date:invoiceDateLabel(input.invoiceDate),
+  return {...c,number:input.invoiceNumber,date:invoiceDateLabel(input.invoiceDate),comment:input.comment,
     period:`Período: ${filters.dateFrom.split("-").reverse().join("/")} a ${filters.dateTo.split("-").reverse().join("/")}`,
     priceIncludesVat:true,lines,gross:gross/100,base:base/100,tax:(gross-base)/100,rate:INVOICE_VAT_RATE};
 }
@@ -1517,7 +1521,10 @@ export async function POST(request: NextRequest) {
     ],headerRows:[0],totalRows:[rows.length+1],moneyColumns:[3],widths:[22,47,19,16,40,44]}]),"Relacion-de-facturas-2026.xlsx",xlsxType);
   }
   if (mode === "bureau_pdf_demo") {
-    const input={invoiceDate:"2026-12-01",invoiceNumber:"DEMO-BV"};
+    const payload=await request.json().catch(()=>({}));
+    const comment=parseInvoiceComment(payload?.comment);
+    if(comment===null) return NextResponse.json({error:"Revisa los comentarios: máximo cinco líneas."},{status:400});
+    const input={invoiceDate:"2026-12-01",invoiceNumber:"DEMO-BV",comment};
     const d: InvoiceDocument={number:"",date:"",name:"Bureau Veritas (ejemplo de pruebas)",nif:"DEMO003",address:"Domicilio de ejemplo",city:"Madrid",period:"",payment:"Transferencia (datos ficticios)",test:true,lines:[],base:0,tax:0,rate:.1,gross:0};
     const doc=bureauDocument(input,d,[{type:"1/2 MENU",quantity:15,amount:52.5},{type:"MENU DEL DIA",quantity:42,amount:168}],{dateFrom:"2026-11-01",dateTo:"2026-11-30"} as ReportFilters);
     return download(await buildInvoicePdf(doc),"Factura-Bureau-Veritas-prueba.pdf","application/pdf");
@@ -1530,10 +1537,10 @@ export async function POST(request: NextRequest) {
   }
   const input = parseInvoice(await request.json().catch(() => null));
   if (!input) return NextResponse.json({ error: "Revisa los datos de la factura." }, { status: 400 });
-  const { customer, issueDate, period, gross, base, tax, rate, lines } = input;
+  const { customer, issueDate, period, gross, base, tax, rate, lines, comment } = input;
   if (mode === "manual_pdf") {
     return download(await buildInvoicePdf({number:"",date:invoiceDateLabel(issueDate),name:customer.name,nif:customer.nif,address:customer.address,city:customer.city,
-      period:period?"Período: "+periodLabel(period):"",payment:customer.payment,test:true,
+      period:period?"Período: "+periodLabel(period):"",comment,payment:customer.payment,test:true,
       lines:lines.map(l=>({...l,code:String(l.code)})),base,tax,rate,gross
     }),"Factura-manual-prueba.pdf","application/pdf");
   }
@@ -1544,9 +1551,9 @@ export async function POST(request: NextRequest) {
     ["", "", "", "", "Av. de la Industria 37"],
     ["", "Número:", "NO EMITIDA", "", "28108 Alcobendas, Madrid"],
     ["", "Fecha:", invoiceDateLabel(issueDate), "", "", "", "", "NIF", "B87896429"],
-    emptyRow(),
-    ["", "Cliente:", customer.name, "", "", "Período facturado"],
-    ["", "Domicilio:", customer.address, "", "", periodLabel(period) || "No indicado"],
+    ["", period ? "Período: "+periodLabel(period) : ""],
+    ["", "Cliente:", customer.name, "", "", "Comentarios"],
+    ["", "Domicilio:", customer.address, "", "", comment],
     ["", "Ciudad:", customer.city],
     ["", "N.I.F.:", customer.nif],
     emptyRow(),
@@ -1564,7 +1571,11 @@ export async function POST(request: NextRequest) {
   ];
   const sheet = invoiceTemplateSheet("Factura de prueba", rows);
   sheet.manualPreview = true;
-  if (sheet.rowHeights) lines.forEach((_line,i)=>{sheet.rowHeights![i+13]=44;});
+  sheet.merges?.push("B7:D7");
+  if (sheet.rowHeights) {
+    if(comment) sheet.rowHeights[8]=47;
+    lines.forEach((_line,i)=>{sheet.rowHeights![i+13]=44;});
+  }
   return new NextResponse(new Uint8Array(createDynamicWorkbook([sheet])), {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1677,6 +1688,14 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  let comment = "";
+  if (mode === "invoices_pdf" || mode === "invoices_xlsx") {
+    try {
+      const value=parseInvoiceComment(decodeURIComponent(request.headers.get("x-invoice-comment")??""));
+      if(value===null) throw new Error();
+      comment=value;
+    } catch { return NextResponse.json({error:"Revisa los comentarios: máximo cinco líneas."},{status:400}); }
+  }
   if (mode === "invoices_pdf") {
     const invoiceDate=request.nextUrl.searchParams.get("invoice_date")??"";
     const invoiceNumber=request.nextUrl.searchParams.get("invoice_number")?.trim()??"";
@@ -1695,7 +1714,7 @@ export async function GET(request: NextRequest) {
     const groups=Array.from(entry.groups.values()).filter(g=>g.amount>0).sort((a,b)=>a.type.localeCompare(b.type,"es"));
     const c:InvoiceDocument={number:"",date:"",name:b.fiscal_name,nif:b.tax_id,address:b.fiscal_address,city:[b.fiscal_postal_code,b.fiscal_city].join(" "),
       payment:bvPayment,period:"",test:true,lines:[],base:0,tax:0,rate:.1,gross:0};
-    return download(await buildInvoicePdf(bureauDocument({invoiceDate,invoiceNumber},c,groups,filters)),"Factura-Bureau-Veritas-prueba.pdf","application/pdf");
+    return download(await buildInvoicePdf(bureauDocument({invoiceDate,invoiceNumber,comment},c,groups,filters)),"Factura-Bureau-Veritas-prueba.pdf","application/pdf");
   }
 
   if (mode === "invoices_xlsx") {
@@ -1716,7 +1735,7 @@ export async function GET(request: NextRequest) {
       : `facturas-${filters.dateFrom}_${filters.dateTo}.xlsx`;
     const options = await getReportOptions(supabase, filters.companyId);
     const availableBranches = "error" in options ? [] : options.branches;
-    const workbook = createTemplateInvoicesWorkbook(lines, filters, { invoiceDate, invoiceNumber }, availableBranches);
+    const workbook = createTemplateInvoicesWorkbook(lines, filters, { invoiceDate, invoiceNumber, comment }, availableBranches);
 
     return new NextResponse(workbook, {
       headers: {
