@@ -25,44 +25,10 @@ function madridToday() {
 }
 const dateLabel = (date: string) => date.split("-").reverse().join("/");
 
-function printPreview(invoice: InvoicePreview) {
-  const page = window.open("", "_blank");
-  if (!page) return false;
-  page.opener = null;
-  const doc = page.document;
-  doc.title = "Matica · Factura de prueba";
-  doc.documentElement.lang = "es";
-  const css = doc.createElement("style");
-  css.textContent = "@page{size:A4;margin:20mm}body{max-width:750px;margin:32px auto;padding:16px;font:15px system-ui;color:#17221a} h1{color:#254d35} table{width:100%;border-collapse:collapse;margin:28px 0}th,td{text-align:left;padding:10px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}dl{display:grid;grid-template-columns:1fr 1fr;gap:8px}dd{margin:0;text-align:right} @media print{body{margin:0;padding:0}}";
-  doc.head.append(css);
-  const el = (tag: string, value: string, parent: HTMLElement = doc.body) => {
-    const node = doc.createElement(tag);
-    node.textContent = value;
-    parent.append(node);
-    return node;
-  };
-  el("h1", "Factura de prueba · No emitida");
-  el("p", "DILAFE HOSTELERIA, S.L. · NIF B87896429");
-  el("p", "Av. de la Industria 37, 28108 Alcobendas, Madrid");
-  el("h2", invoice.customer.name);
-  el("p", `NIF ${invoice.customer.nif} · ${invoice.customer.address} · ${invoice.customer.city}`);
-  el("p", `Fecha de emisión (prueba): ${dateLabel(invoice.issueDate)}`);
-  if (invoice.period) el("p", `Período facturado: ${periodLabel(invoice.period)}`);
-  el("h2", "Concepto");
-  el("p", invoice.concept);
-  const totals = el("dl", "");
-  for (const [label, amount] of [["Base imponible", invoice.base], [`IVA (${Math.round(invoice.rate * 100)} %)`, invoice.tax], ["Total", invoice.gross]] as const) {
-    el("dt", label, totals);
-    el("dd", formatCurrency(amount), totals);
-  }
-  if (invoice.customer.payment) el("p", `Forma de pago: ${invoice.customer.payment}`);
-  page.focus();
-  page.print();
-  return true;
-}
-
-export function ManualInvoicePanel({ authHeaders }: { authHeaders: Record<string, string> }) {
-  const [customers, setCustomers] = useState<InvoiceCustomer[]>([]);
+export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders: Record<string, string>; imported?: InvoiceCustomer[] }) {
+  const [localCustomers, setCustomers] = useState<InvoiceCustomer[]>([]);
+  const [importedTemplates,setImportedTemplates]=useState<Record<string,string>>({});
+  const customers = [...imported.map(c=>({...c,template:importedTemplates[c.id]??c.template})), ...localCustomers.filter(l=>!imported.some(c=>c.nif===l.nif))];
   const [seen, setSeen] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
   const [customerId, setCustomerId] = useState("");
@@ -85,7 +51,7 @@ export function ManualInvoicePanel({ authHeaders }: { authHeaders: Record<string
         if (!response.ok) throw new Error("No disponible. Comprueba el PIN y que estás en el entorno de pruebas.");
         let local: { customers?: unknown; seen?: unknown } = {};
         try { local = JSON.parse(window.localStorage.getItem(STORE) || "{}") ?? {}; } catch { /* use clean test fixtures */ }
-        setCustomers(Array.isArray(local.customers) ? local.customers.filter(customerValid) : EXAMPLES);
+        setCustomers(Array.isArray(local.customers) ? local.customers.filter(customerValid).filter(c=>!c.id.startsWith("registro-")) : EXAMPLES);
         setSeen(Array.isArray(local.seen) ? local.seen.filter((item): item is string => typeof item === "string") : []);
         setReady(true);
       })
@@ -97,8 +63,10 @@ export function ManualInvoicePanel({ authHeaders }: { authHeaders: Record<string
 
   function persist(nextCustomers: InvoiceCustomer[], nextSeen: string[]) {
     try {
-      window.localStorage.setItem(STORE, JSON.stringify({ customers: nextCustomers, seen: nextSeen }));
-      setCustomers(nextCustomers);
+      const safeCustomers=nextCustomers.filter(c=>!c.id.startsWith("registro-"));
+      const privateIds=new Set(imported.map(c=>c.nif.toUpperCase()));
+      window.localStorage.setItem(STORE, JSON.stringify({ customers: safeCustomers, seen: nextSeen.filter(k=>!privateIds.has(k.split(":")[0])) }));
+      setCustomers(safeCustomers);
       setSeen(nextSeen);
       return true;
     } catch {
@@ -126,6 +94,11 @@ export function ManualInvoicePanel({ authHeaders }: { authHeaders: Record<string
 
   function saveTemplate() {
     if (!customer || !concept.trim()) return;
+    if (customer.id.startsWith("registro-")) {
+      setImportedTemplates(current=>({...current,[customer.id]:templateFromConcept(concept,period)}));
+      setOverride(null);setNotice("Concepto habitual actualizado para esta sesión de pruebas.");
+      return;
+    }
     if (persist(customers.map(c => c.id === customer.id ? { ...c, template: templateFromConcept(concept, period) } : c), seen)) {
       setOverride(null); setError(""); setNotice("Guardado como concepto habitual en este navegador.");
     }
@@ -142,27 +115,27 @@ export function ManualInvoicePanel({ authHeaders }: { authHeaders: Record<string
     if (key && !seen.includes(key)) persist(customers, [...seen, key]);
   }
 
-  async function excel() {
+  async function exportInvoice(format:"xlsx"|"pdf") {
     if (!preview || loading) return;
     setLoading(true); setError("");
     try {
-      const response = await fetch("/api/admin/orders/report?mode=manual_xlsx", {
+      const response = await fetch(`/api/admin/orders/report?mode=manual_${format}`, {
         method: "POST", headers: { ...authHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({ customer, issueDate, period, concept, total, vat })
       });
-      if (!response.ok) throw new Error("No se pudo descargar el Excel de prueba.");
+      if (!response.ok) throw new Error("No se pudo descargar la factura de prueba.");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
-      link.href = url; link.download = "factura-manual-prueba.xlsx";
+      link.href = url; link.download = `Factura-manual-prueba.${format}`;
       document.body.append(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       rememberExport();
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "No se pudo descargar el Excel de prueba."); }
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "No se pudo descargar la factura de prueba."); }
     finally { setLoading(false); }
   }
 
   return <div className="mt-4 grid gap-3">
-    <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>Solo pruebas.</strong> Usa datos ficticios. El alta se guarda únicamente en este navegador. No se asigna número ni se emite ninguna factura.</p>
+    <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>Solo pruebas.</strong> No se asigna número ni se emite ninguna factura. Los clientes importados se cargan al abrir el Registro 2026; las altas de prueba se guardan en este navegador.</p>
     {!ready && !error ? <p role="status">Comprobando acceso…</p> : null}
     {ready && (customerForm ? <form onSubmit={saveCustomer} className="grid gap-3">
       <h4 className="font-black">Nuevo cliente de facturación</h4>
@@ -202,8 +175,8 @@ export function ManualInvoicePanel({ authHeaders }: { authHeaders: Record<string
       <p className="break-words font-bold">{preview.concept}</p>
       <p>Base: {formatCurrency(preview.base)} · IVA: {formatCurrency(preview.tax)} · <strong>Total: {formatCurrency(preview.gross)}</strong></p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} onClick={excel} disabled={loading}>{loading ? "Preparando Excel…" : "Descargar Excel de prueba"}</button>
-        <button type="button" className={button} onClick={() => { if (printPreview(preview)) rememberExport(); else setError("Permite ventanas emergentes para imprimir o guardar el PDF."); }}>Imprimir / guardar PDF</button>
+        <button type="button" className={button} onClick={()=>exportInvoice("xlsx")} disabled={loading}>{loading ? "Preparando Excel…" : "Descargar Excel de prueba"}</button>
+        <button type="button" className={button} onClick={() => exportInvoice("pdf")} disabled={loading}>Descargar PDF de prueba</button>
       </div>
     </div>}
     {error && <p role="alert" className="text-sm font-bold text-red-700">{error}</p>}

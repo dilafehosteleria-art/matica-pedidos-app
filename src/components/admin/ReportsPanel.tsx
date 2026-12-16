@@ -1,5 +1,7 @@
 "use client";
 
+import { InvoiceRegister } from "./InvoiceRegister";
+import type { Register } from "@/lib/invoice-register";
 import { AlertCircle, Download, FileText, Loader2, ReceiptText, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatCurrency } from "@/lib/format";
@@ -107,7 +109,7 @@ type ReportsPanelProps = {
   intro?: string;
 };
 
-function buildReportParams(filters: ReportFilters, mode: "summary" | "xlsx" | "short_xlsx" | "invoices_xlsx") {
+function buildReportParams(filters: ReportFilters, mode: "summary" | "xlsx" | "short_xlsx" | "invoices_xlsx" | "invoices_pdf") {
   const params = new URLSearchParams({
     mode,
     date_from: filters.date_from,
@@ -219,7 +221,8 @@ export function ReportsPanel({
   const [shortReportDownloading, setShortReportDownloading] = useState(false);
   const [invoiceDownloading, setInvoiceDownloading] = useState(false);
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
-  const [invoiceMode, setInvoiceMode] = useState<"orders" | "manual">("orders");
+  const [invoiceMode, setInvoiceMode] = useState<"orders" | "manual" | "register">("orders");
+  const [register,setRegister]=useState<Register|null>(null);
   const allowManual = showAdminActions && process.env.NEXT_PUBLIC_MANUAL_INVOICE_PREVIEW === "1";
   const [invoiceDate, setInvoiceDate] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
@@ -347,14 +350,14 @@ export function ReportsPanel({
     setShortReportDownloading(false);
   }
 
-  async function downloadInvoices() {
+  async function downloadInvoices(format:"xlsx"|"pdf"="xlsx") {
     if (!invoiceDate || !invoiceNumber.trim()) {
       setError("Indica fecha y numero de factura.");
       return;
     }
 
     setInvoiceDownloading(true);
-    const params = buildReportParams(reportFilters, "invoices_xlsx");
+    const params = buildReportParams(reportFilters, format === "pdf" ? "invoices_pdf" : "invoices_xlsx");
 
     params.set("invoice_date", invoiceDate);
     params.set("invoice_number", invoiceNumber.trim());
@@ -364,6 +367,13 @@ export function ReportsPanel({
     if (ok) {
       setInvoiceModalOpen(false);
     }
+  }
+
+  async function bureauDemo(){
+    const r=await fetch("/api/admin/orders/report?mode=bureau_pdf_demo",{method:"POST",headers:authHeaders}).catch(()=>null);
+    if(!r?.ok){setError("No se pudo descargar la muestra de Bureau Veritas.");return;}
+    const link=document.createElement("a"),url=URL.createObjectURL(await r.blob());
+    link.href=url;link.download="Factura-Bureau-Veritas-prueba.pdf";link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
   }
 
   const reportBranches = useMemo(
@@ -645,11 +655,11 @@ export function ReportsPanel({
 
       {invoiceModalOpen ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-matica-ink/50 px-4 py-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="invoice-modal-title" onKeyDown={e => { if (e.key === "Escape") setInvoiceModalOpen(false); }} className={`w-full rounded-lg bg-white p-5 shadow-2xl ${invoiceMode === "manual" ? "max-w-2xl" : "max-w-md"}`}>
+          <div role="dialog" aria-modal="true" aria-labelledby="invoice-modal-title" onKeyDown={e => { if (e.key === "Escape") setInvoiceModalOpen(false); }} className={`w-full rounded-lg bg-white p-5 shadow-2xl ${invoiceMode === "register" ? "max-w-5xl" : invoiceMode === "manual" ? "max-w-2xl" : "max-w-md"}`}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 id="invoice-modal-title" className="text-xl font-black text-matica-ink">Generar facturas</h3>
-                <p className="mt-1 text-sm font-semibold text-matica-ink/55">{invoiceMode === "orders" ? "Usa los filtros actuales del informe." : "Para servicios que no vienen de los pedidos B2B."}</p>
+                <p className="mt-1 text-sm font-semibold text-matica-ink/55">{invoiceMode === "orders" ? "Usa los filtros actuales del informe." : invoiceMode === "manual" ? "Para servicios que no vienen de los pedidos B2B." : "Consulta la relación importada de Dropbox."}</p>
               </div>
               <button
                 className="matica-focus grid h-10 w-10 place-items-center rounded-lg border border-matica-line bg-white"
@@ -663,8 +673,9 @@ export function ReportsPanel({
             {allowManual && <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Tipo de factura">
               <button type="button" aria-pressed={invoiceMode === "orders"} onClick={() => setInvoiceMode("orders")} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Desde pedidos</button>
               <button type="button" aria-pressed={invoiceMode === "manual"} onClick={() => setInvoiceMode("manual")} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Factura manual</button>
+              <button type="button" aria-pressed={invoiceMode === "register"} onClick={() => setInvoiceMode("register")} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Registro 2026</button>
             </div>}
-            {allowManual && invoiceMode === "manual" ? <ManualInvoicePanel authHeaders={authHeaders} /> : <>
+            {allowManual && invoiceMode === "register" ? <InvoiceRegister headers={authHeaders} data={register} setData={setRegister} /> : allowManual && invoiceMode === "manual" ? <ManualInvoicePanel authHeaders={authHeaders} imported={register?.customers} /> : <>
             <div className="mt-4 grid gap-3">
               <label className="space-y-1">
                 <span className="text-xs font-black uppercase text-matica-ink/45">Fecha de factura</span>
@@ -696,12 +707,14 @@ export function ReportsPanel({
                 className="matica-focus inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-matica-green px-4 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-60"
                 type="button"
                 disabled={invoiceDownloading || !reportCanRun || loadingOptions}
-                onClick={downloadInvoices}
+                onClick={()=>downloadInvoices()}
               >
                 {invoiceDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                 Descargar Excel
               </button>
+              {allowManual && <button type="button" disabled={invoiceDownloading || !reportCanRun || loadingOptions} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold disabled:opacity-50" onClick={()=>downloadInvoices("pdf")}>PDF Bureau Veritas</button>}
             </div>
+            {allowManual && <button type="button" className="mt-3 min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold" onClick={bureauDemo}>Ver muestra Bureau Veritas (datos de prueba)</button>}
             </>}
           </div>
         </div>

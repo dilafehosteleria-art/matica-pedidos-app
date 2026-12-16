@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
 from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 from playwright.sync_api import sync_playwright, expect
@@ -12,6 +13,7 @@ PIN = os.environ["TEST_ADMIN_PIN"]
 OUT = Path(os.environ.get("TEST_OUTPUT_DIR", tempfile.mkdtemp()))
 OUT.mkdir(parents=True, exist_ok=True)
 API = f"{URL}/api/admin/orders/report"
+KEY = os.environ.get("TEST_REGISTER_KEY")
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM", "/usr/bin/chromium"), args=["--no-sandbox"])
     for viewport in ({"width": 1280, "height": 1050}, {"width": 390, "height": 844}):
@@ -57,20 +59,19 @@ with sync_playwright() as p:
             ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
             def cell(ref):
                 return "".join(root.find(f".//m:c[@r='{ref}']", ns).itertext())
-            assert cell("B3") == "PRUEBA" and cell("C5") == "NO EMITIDA"
+            assert cell("B3") == "FACTURA" and cell("C5") == "NO EMITIDA"
             assert cell("C14") == "Catering puntual <empresa> & Navidad"
             assert cell("F9") == "Noviembre-2026" and cell("C6") == "5 de enero de 2027"
             assert [float(cell(ref)) for ref in ("I30", "I32", "H35")] == [305.45, 30.55, 336]
             assert not root.findall(".//m:f", ns)
         expect(page.get_by_text("Ya preparaste una copia", exact=False)).to_be_visible()
-        if viewport["width"] == 1280:
-            with page.expect_popup() as popup_info:
-                page.get_by_role("button", name="Imprimir / guardar PDF").click()
-            popup = popup_info.value
-            expect(popup.get_by_text("Catering puntual <empresa> & Navidad")).to_be_visible()
-            popup.pdf(path=OUT / "Matica_Factura_manual_ejemplo.pdf")
-            popup.close()
-            page.get_by_role("dialog").screenshot(path=OUT / "Matica_factura_manual_pruebas.png")
+        with page.expect_download() as downloaded:
+            page.get_by_role("button", name="Descargar PDF de prueba").click()
+        pdf=OUT / f'manual_{viewport["width"]}.pdf'
+        downloaded.value.save_as(pdf)
+        txt=subprocess.check_output(["pdftotext","-layout",str(pdf),"-"],text=True)
+        for expected in ("PRUEBA", "Noviembre-2026", "Catering puntual <empresa> & Navidad", "305,45", "336,00", "TOTAL FACTURA"):
+            assert expected in txt, (expected,txt)
         page.get_by_role("button", name="Restaurar concepto habitual").click()
         expect(concept).to_have_value("Servicios de Catering Noviembre-2026")
         concept.fill("Comidas de empresa Noviembre-2026")
@@ -90,6 +91,37 @@ with sync_playwright() as p:
         page.get_by_role("button", name="Factura manual", exact=True).click()
         page.get_by_label("Cliente", exact=True).select_option(label="Empresa ficticia nueva")
         expect(concept).to_have_value("")
+        page.get_by_role("button", name="Registro 2026").click()
+        page.get_by_label("Clave del registro").fill("clave-incorrecta")
+        page.get_by_role("button",name="Abrir registro").click()
+        expect(page.get_by_text("La clave del registro no es válida.")).to_be_visible()
+        if KEY:
+            page.get_by_label("Clave del registro").fill(KEY)
+            page.get_by_role("button",name="Abrir registro").click()
+            expect(page.get_by_text("105 registros",exact=False)).to_be_visible()
+            expect(page.get_by_text("95 completos",exact=False)).to_be_visible()
+            page.get_by_label("Solo por revisar").check()
+            expect(page.get_by_text("10 registros",exact=False)).to_be_visible()
+            with page.expect_download() as reg:
+                page.get_by_role("button",name="Exportar Excel").click()
+            reg_path=OUT / f'registro_{viewport["width"]}.xlsx'
+            reg.value.save_as(reg_path)
+            with ZipFile(reg_path) as z:
+                xml=z.read("xl/worksheets/sheet1.xml")
+                assert b">99-2026<" in xml and b">01-2026<" not in xml
+            page.get_by_role("button", name="Factura manual", exact=True).click()
+            page.get_by_label("Cliente", exact=True).select_option("registro-hunter")
+            page.get_by_label("Período facturado (mes)").fill("2026-11")
+            expect(page.get_by_label("Concepto",exact=True)).to_have_value("Servicios de Restaurante Noviembre-2026")
+            assert "registro-hunter" not in page.evaluate("JSON.stringify(localStorage)")
+        page.get_by_role("button",name="Desde pedidos").click()
+        with page.expect_download() as downloaded:
+            page.get_by_role("button",name="Ver muestra Bureau Veritas (datos de prueba)").click()
+        bv=OUT / f'bv_{viewport["width"]}.pdf'
+        downloaded.value.save_as(bv)
+        txt=subprocess.check_output(["pdftotext","-layout",str(bv),"-"],text=True)
+        for expected in ("MEDIOS MENUS NOV-2026", "MENUS DIARIOS NOV-2026", "220,50", "200,45", "20,05"):
+            assert expected in txt, (expected, txt)
         ctx.close()
         print(f"OK: flujo completo de factura manual, {viewport['width']} px")
     browser.close()

@@ -1,5 +1,8 @@
+import { createDecipheriv, createHash } from "node:crypto";
+import { buildInvoicePdf, type InvoiceDocument } from "@/lib/invoice-document";
+import { parseRegister, registerTotals } from "@/lib/invoice-register";
 import { parseInvoice, periodLabel } from "@/lib/manual-invoice";
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, gunzipSync } from "node:zlib";
 import { NextRequest, NextResponse } from "next/server";
 import { operationalPaymentLabel, paymentMethodLabel, paymentStatusLabel } from "@/lib/payment-display";
 import { formatOrderMetadataForReport } from "@/lib/order-metadata";
@@ -1455,22 +1458,89 @@ function manualPreviewAccess(request: NextRequest) {
   return null;
 }
 
+function download(bytes: Uint8Array, filename: string, type: string) {
+  return new NextResponse(new Uint8Array(bytes), { headers: {
+    "Content-Type": type, "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control":"private, no-store"
+  } });
+}
+const xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const bvPayment = "Transferencia bancaria al CCC ES30 0182 1832 01 0201674299";
+function bureauDocument(input: InvoiceInput, c: InvoiceDocument, groups: {type:string,quantity:number,amount:number}[], filters: ReportFilters) {
+  const cents = (n:number) => Math.round(n*100);
+  const gross = cents(groups.reduce((sum,g)=>sum+g.amount,0));
+  const base = Math.round(gross*100/110);
+  let cumulative=0, allocated=0;
+  const lines=groups.map((g,i)=>{
+    const amount=cents(g.amount);
+    cumulative+=amount;
+    const updated=Math.round(cumulative*100/110);
+    const subtotal=(updated-allocated)/100;
+    allocated=updated;
+    return {code:String(i+1),concept:invoiceArticle(g.type,filters),quantity:g.quantity,
+      unit:g.quantity>0?roundMoney(g.amount/g.quantity):undefined,subtotal,rate:INVOICE_VAT_RATE,gross:amount/100};
+  });
+  return {...c,number:input.invoiceNumber,date:invoiceDateLabel(input.invoiceDate),
+    period:`Período: ${filters.dateFrom.split("-").reverse().join("/")} a ${filters.dateTo.split("-").reverse().join("/")}`,
+    priceIncludesVat:true,lines,gross:gross/100,base:base/100,tax:(gross-base)/100,rate:INVOICE_VAT_RATE};
+}
+function openRegister(encrypted:string, secret:string) {
+  if (!/^[a-zA-Z0-9_-]{24,64}$/.test(secret)) return null;
+  try {
+    const bytes=Buffer.from(encrypted,"base64");
+    const key=createHash("sha256").update(secret).digest();
+    const decoder=createDecipheriv("aes-256-gcm",key,bytes.subarray(0,12));
+    decoder.setAuthTag(bytes.subarray(12,28));
+    const plain=Buffer.concat([decoder.update(bytes.subarray(28)),decoder.final()]);
+    return parseRegister(gunzipSync(plain,{maxOutputLength:1_000_000}).toString("utf8"));
+  } catch { return null; }
+}
+
 export async function POST(request: NextRequest) {
   const denied = manualPreviewAccess(request);
   if (denied) return denied;
-  if (request.nextUrl.searchParams.get("mode") === "manual_check") {
+  const mode=request.nextUrl.searchParams.get("mode");
+  if (mode === "register") {
+    const encrypted=process.env.MATICA_REGISTER_ENCRYPTED;
+    if(!encrypted) return NextResponse.json({error:"Registro no cargado."},{status:404,headers:{"Cache-Control":"no-store"}});
+    const register=openRegister(encrypted,request.headers.get("x-invoice-register-key")??"");
+    return register ? NextResponse.json(register,{headers:{"Cache-Control":"private, no-store"}}) : NextResponse.json({error:"No autorizado."},{status:401,headers:{"Cache-Control":"no-store"}});
+  }
+  if (mode === "register_xlsx") {
+    const payload = await request.json().catch(()=>null);
+    const rows = Array.isArray(payload?.rows) && payload.rows.length<=500 ? parseRegister(JSON.stringify({year:2026,customers:[],rows:payload.rows}))?.rows : null;
+    if (!rows) return NextResponse.json({error:"Lista inválida."},{status:400});
+    const counts=registerTotals(rows);
+    return download(createDynamicWorkbook([{name:"2026",rows:[
+      ["NÚMERO DE FACTURA","CLIENTE","FECHA","TOTAL","OBSERVACIONES","REVISIÓN"],
+      ...rows.map(r=>[r.number,r.client,r.date.match(/^\d{4}-\d{2}-\d{2}$/)?r.date.split("-").reverse().join("/"):r.date,r.cents===null?"":r.cents/100,r.note,r.issue]),
+      ["",`${counts.complete} completos; ${counts.pending} por revisar`,"",counts.cents/100,"Total solo de registros completos"]
+    ],headerRows:[0],totalRows:[rows.length+1],moneyColumns:[3],widths:[22,47,19,16,40,44]}]),"Relacion-de-facturas-2026.xlsx",xlsxType);
+  }
+  if (mode === "bureau_pdf_demo") {
+    const input={invoiceDate:"2026-12-01",invoiceNumber:"DEMO-BV"};
+    const d: InvoiceDocument={number:"",date:"",name:"Bureau Veritas (ejemplo de pruebas)",nif:"DEMO003",address:"Domicilio de ejemplo",city:"Madrid",period:"",payment:"Transferencia (datos ficticios)",test:true,lines:[],base:0,tax:0,rate:.1,gross:0};
+    const doc=bureauDocument(input,d,[{type:"1/2 MENU",quantity:15,amount:52.5},{type:"MENU DEL DIA",quantity:42,amount:168}],{dateFrom:"2026-11-01",dateTo:"2026-11-30"} as ReportFilters);
+    return download(await buildInvoicePdf(doc),"Factura-Bureau-Veritas-prueba.pdf","application/pdf");
+  }
+  if (mode === "manual_check") {
     return NextResponse.json({ available: true }, { headers: { "Cache-Control": "no-store" } });
   }
-  if (request.nextUrl.searchParams.get("mode") !== "manual_xlsx") {
+  if (mode !== "manual_xlsx" && mode !== "manual_pdf") {
     return NextResponse.json({ error: "Operación no disponible." }, { status: 404 });
   }
   const input = parseInvoice(await request.json().catch(() => null));
   if (!input) return NextResponse.json({ error: "Revisa los datos de la factura." }, { status: 400 });
   const { customer, issueDate, period, concept, gross, base, tax, rate } = input;
+  if (mode === "manual_pdf") {
+    return download(await buildInvoicePdf({number:"",date:invoiceDateLabel(issueDate),name:customer.name,nif:customer.nif,address:customer.address,city:customer.city,
+      period:period?"Período: "+periodLabel(period):"",payment:customer.payment,test:true,
+      lines:[{code:customer.template.startsWith("Servicios de Restaurante")||customer.template.startsWith("Servicios de Catering")?"3":"1",concept,subtotal:base,rate,gross}],base,tax,rate,gross
+    }),"Factura-manual-prueba.pdf","application/pdf");
+  }
   const emptyRow = () => ["", "", "", "", "", "", "", "", ""];
   const rows: unknown[][] = [
     emptyRow(), emptyRow(),
-    ["", "PRUEBA", "", "", "DILAFE HOSTELERIA, S.L."],
+    ["", "FACTURA", "", "", "DILAFE HOSTELERIA, S.L."],
     ["", "", "", "", "Av. de la Industria 37"],
     ["", "Número:", "NO EMITIDA", "", "28108 Alcobendas, Madrid"],
     ["", "Fecha:", invoiceDateLabel(issueDate), "", "", "", "", "NIF", "B87896429"],
@@ -1481,10 +1551,10 @@ export async function POST(request: NextRequest) {
     ["", "N.I.F.:", customer.nif],
     emptyRow(),
     ["", "Código", "Artículo", "", "Unidades", "Precio Un.", "Subtotal", "% IVA", "Total con IVA"],
-    ["", 1, concept, "", 1, base, base, rate, gross],
+    ["", 3, concept, "", "", "", base, rate, gross],
     ...Array.from({ length: 13 }, emptyRow),
-    ["", "Forma de pago", "", "Subtotal", "", "", "", "", gross],
-    ["", customer.payment, "", "Descuento", "", "", "", "", 0],
+    ["", "Forma de pago", "", "Subtotal", "", "", "", "", base],
+    ["", customer.payment, "", "Entrega a cuenta", "", "", "", "", ""],
     ["", "", "", "Base Imponible", "", "", "", "", base],
     ["", "", "", "I.V.A.", "", "", rate, "", ""],
     ["", "", "", "", 0, 0, tax, "", tax],
@@ -1506,7 +1576,10 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   const mode = request.nextUrl.searchParams.get("mode") ?? "xlsx";
-  const adminOnlyModes = new Set(["short_xlsx", "invoices_xlsx"]);
+  const adminOnlyModes = new Set(["short_xlsx", "invoices_xlsx", "invoices_pdf"]);
+  if (mode==="invoices_pdf" && (process.env.MANUAL_INVOICE_PREVIEW!=="1" || process.env.NEXT_PUBLIC_MANUAL_INVOICE_PREVIEW!=="1")) {
+    return NextResponse.json({error:"No disponible."},{status:404});
+  }
 
   if (adminOnlyModes.has(mode)) {
     const configuredAdminPin = process.env.ADMIN_PIN;
@@ -1602,6 +1675,27 @@ export async function GET(request: NextRequest) {
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
       }
     });
+  }
+
+  if (mode === "invoices_pdf") {
+    const invoiceDate=request.nextUrl.searchParams.get("invoice_date")??"";
+    const invoiceNumber=request.nextUrl.searchParams.get("invoice_number")?.trim()??"";
+    if(!isDateInput(invoiceDate)||!(/^[a-z0-9][a-z0-9 ._/-]{0,39}$/i.test(invoiceNumber))) return NextResponse.json({error:"Revisa la fecha y el número."},{status:400});
+    const options=await getReportOptions(supabase, filters.companyId);
+    if ("error" in options) return NextResponse.json({error:"No se pudieron verificar los destinatarios fiscales."},{status:503});
+    const input=lines.filter(l=>l.lineCompanyInvoiceTotal>0 && l.order.company_branches?.id).map(l=>({
+      amount:l.lineCompanyInvoiceTotal,branch:l.order.company_branches as NonNullable<ReportOrder["company_branches"]>,
+      companyName:l.order.companies?.name,quantity:Number(l.item?.quantity??1),type:productReportType(l)
+    }));
+    if(!input.length || !input.every(isBureauVeritasInvoiceCandidate)) return NextResponse.json({error:"Filtra por Bureau Veritas y un período con pedidos facturables."},{status:400});
+    const recipients=buildInvoiceRecipientGroups(input,options.branches);
+    if(recipients.length!==1) return NextResponse.json({error:"Selecciona un único destinatario fiscal."},{status:400});
+    const entry=recipients[0], b=entry.branch;
+    if(!b.fiscal_name || !b.tax_id || !b.fiscal_address || !b.fiscal_city || !b.fiscal_postal_code) return NextResponse.json({error:"El destinatario no tiene todos sus datos fiscales."},{status:400});
+    const groups=Array.from(entry.groups.values()).filter(g=>g.amount>0).sort((a,b)=>a.type.localeCompare(b.type,"es"));
+    const c:InvoiceDocument={number:"",date:"",name:b.fiscal_name,nif:b.tax_id,address:b.fiscal_address,city:[b.fiscal_postal_code,b.fiscal_city].join(" "),
+      payment:bvPayment,period:"",test:true,lines:[],base:0,tax:0,rate:.1,gross:0};
+    return download(await buildInvoicePdf(bureauDocument({invoiceDate,invoiceNumber},c,groups,filters)),"Factura-Bureau-Veritas-prueba.pdf","application/pdf");
   }
 
   if (mode === "invoices_xlsx") {

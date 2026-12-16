@@ -26,3 +26,9 @@ TEST_ADMIN_PIN=351824 CHROMIUM=/ruta/a/chromium python integration-test/manual_i
 ```
 
 Para pasar a un uso ordinario: registro de clientes en servidor con permisos, numeración coordinada y registro inmutable de emisión, cotejo con las facturas simplificadas de Ágora y validación del tratamiento contable y fiscal. No conectar esta versión directamente al proceso de emisión.
+
+## Formato y registro privado de 2026
+
+- La factura manual descarga un PDF A4 con el mismo diseño de la muestra de Hunter Douglas, además del Excel editable. «Desde pedidos» permite obtener la muestra de Bureau Veritas sin conexión a la base real. La salida PDF por pedidos utiliza la consolidación vigente y requiere un único destinatario fiscal; no emite ni altera pedidos.
+- «Registro 2026» consulta una copia de la hoja de 2026 con PIN y clave independiente. Los datos se almacenan cifrados en la configuración privada del servicio aislado; no se incluyen en el repositorio ni se guardan en localStorage. La lista se filtra por número, cliente y fecha, y el Excel descarga las filas visibles. Las filas con datos incompletos o fecha fuera del ejercicio siguen visibles, separadas del total de registros completos.
+- Cargar el registro habilita el selector de clientes habituales en la pestaña manual. Los conceptos autocompletados se pueden sobrescribir; los cambios a los conceptos importados no persisten entre sesiones de prueba. El registro es una instantánea, no reemplaza el Excel original, no asigna numeración ni modifica el histórico.
