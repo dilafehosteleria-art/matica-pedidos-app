@@ -38,3 +38,5 @@ Para pasar a un uso ordinario: registro de clientes en servidor con permisos, nu
 ## Edición desde el registro
 
 Las filas de trabajo de la 99 a la 106 se abren por cliente y número. Mantienen los datos de origen y permiten guardar un borrador independiente, cifrado en el navegador; se recupera aquí mismo al volver a abrir el registro con su clave. El PDF y Excel dicen «NO EMITIDA» y usan el número histórico como referencia, sin sustituir el PDF archivado ni modificar el libro original. El guardado de prueba no sincroniza entre dispositivos. No se asigna ni reutiliza un número fiscal.
+
+Forma de pago: Transferencia (Santander) es la opción inicial. La cuenta se carga desde el registro privado, solo tras desbloquearlo, y se verifica su dígito de control. Tarjeta o Contado ocultan el IBAN, no causan un cobro y se recuerdan al reabrir el borrador local. Los PDF archivados no cambian.

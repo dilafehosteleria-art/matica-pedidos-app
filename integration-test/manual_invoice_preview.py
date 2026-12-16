@@ -40,7 +40,10 @@ with sync_playwright() as p:
         page.get_by_label("Período facturado (mes)").fill("2026-11")
         concept = page.get_by_label("Concepto", exact=True)
         comments=page.get_by_label("Comentarios (opcional)",exact=True)
+        payment=page.get_by_role("combobox",name="Forma de pago",exact=True)
         expect(comments).to_have_value("")
+        expect(payment).to_have_value("transfer")
+        expect(page.get_by_text("Abre Registro 2026 con su clave",exact=False)).to_be_visible()
         expect(concept).to_have_value("Servicios de Catering Noviembre-2026")
         page.get_by_label("Fecha de emisión").fill("2027-01-05")
         expect(concept).to_have_value("Servicios de Catering Noviembre-2026")
@@ -159,8 +162,18 @@ with sync_playwright() as p:
             expect(page.get_by_label("Concepto",exact=True)).to_have_value("Servicios de Restaurante Noviembre-2026")
             page.get_by_label("Importe con IVA (€)",exact=True).fill("275,70")
             page.get_by_label("Comentarios (opcional)",exact=True).fill("Nota local de Hunter.")
-            page.get_by_role("button",name="Editar datos de la factura").click()
-            page.get_by_label("Forma de pago",exact=True).fill("Transferencia de prueba")
+            expect(payment).to_have_value("transfer")
+            expect(page.get_by_text("IBAN de Santander:",exact=False)).to_be_visible()
+            with_transfer=page.get_by_role("button",name="Ver vista previa")
+            with_transfer.click()
+            with page.expect_download() as downloaded:
+                page.get_by_role("button",name="Descargar PDF de prueba").click()
+            transfer_pdf=OUT / f'transferencia_{viewport["width"]}.pdf'
+            downloaded.value.save_as(transfer_pdf)
+            payment_pdf=subprocess.check_output(["pdftotext","-layout",str(transfer_pdf),"-"],text=True)
+            assert "Santander" in payment_pdf and re.search(r"ES\d{2}\s+0049",payment_pdf)
+            payment.select_option("card")
+            expect(page.get_by_text("IBAN de Santander:",exact=False)).to_have_count(0)
             page.get_by_role("button",name="Guardar borrador").click()
             expect(page.get_by_text("Borrador guardado en este navegador.",exact=False)).to_be_visible()
             assert not page.evaluate('JSON.stringify(localStorage).includes("Nota local de Hunter.")')
@@ -172,6 +185,7 @@ with sync_playwright() as p:
             page.get_by_role("button",name="Abrir borrador 100-2026").click()
             expect(page.get_by_label("Importe con IVA (€)",exact=True)).to_have_value("275,70")
             expect(page.get_by_label("Comentarios (opcional)",exact=True)).to_have_value("Nota local de Hunter.")
+            expect(payment).to_have_value("card")
             page.get_by_role("button",name="Ver vista previa").click()
             with page.expect_download() as downloaded:
                 page.get_by_role("button",name="Descargar PDF de prueba").click()
@@ -179,7 +193,8 @@ with sync_playwright() as p:
             pth=OUT / f'borrador_{viewport["width"]}.pdf'
             downloaded.value.save_as(pth)
             txt=subprocess.check_output(["pdftotext","-layout",str(pth),"-"],text=True)
-            assert all(t in txt for t in ("100-2026","Sin asignar","NO EMITIDA","275,70","Nota local de Hunter.","Transferencia de prueba")),txt
+            assert all(t in txt for t in ("100-2026","Sin asignar","NO EMITIDA","275,70","Nota local de Hunter.","Tarjeta")),txt
+            assert not re.search(r"ES\d{2}\s+0049",txt)
             page.get_by_role("button",name="Volver al registro").click()
             expect(page.get_by_role("link",name="Abrir PDF archivado")).to_have_attribute("href",re.compile(r"https://www.dropbox.com/preview/.*99-2026"))
             page.get_by_role("button",name="Abrir borrador 106-2026").click()
@@ -189,13 +204,15 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Desde pedidos").click()
         expect(comments).to_have_value("")
         comments.fill("Validar con administración.")
+        payment.select_option("cash")
         with page.expect_download() as downloaded:
             page.get_by_role("button",name="Ver muestra Bureau Veritas (datos de prueba)").click()
         bv=OUT / f'bv_{viewport["width"]}.pdf'
         downloaded.value.save_as(bv)
         txt=subprocess.check_output(["pdftotext","-layout",str(bv),"-"],text=True)
-        for expected in ("MEDIOS MENUS NOV-2026", "MENUS DIARIOS NOV-2026", "220,50", "200,45", "20,05", "Validar con administración."):
+        for expected in ("MEDIOS MENUS NOV-2026", "MENUS DIARIOS NOV-2026", "220,50", "200,45", "20,05", "Validar con administración.", "Contado"):
             assert expected in txt, (expected, txt)
+        assert not re.search(r"ES\d{2}\s+(0049|0182)",txt)
         ctx.close()
         print(f"OK: flujo completo de factura manual, {viewport['width']} px")
     browser.close()

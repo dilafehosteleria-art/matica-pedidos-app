@@ -1,5 +1,7 @@
 "use client";
 
+import { InvoicePaymentField } from "./InvoicePaymentField";
+import {getSantanderIban,invoicePaymentText,paymentMethodFromText,type InvoicePaymentMethod} from "@/lib/invoice-payment";
 import { cloneElement, useEffect, useId, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { INVOICE_COMMENT_MAX, customerValid, parseInvoice, periodLabel, suggestConcept, templateFromConcept, type InvoiceCustomer, type InvoicePreview } from "@/lib/manual-invoice";
 import { saveRegisterDraft,type RegisterDraft } from "@/lib/register-drafts";
@@ -41,6 +43,9 @@ export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKe
   const [override, setOverride] = useState<string | null>(draft?.fields?.override??null);
   const [total, setTotal] = useState(draft?.fields?.total??draft?.row.draft?.total??"");
   const [comment,setComment]=useState(draft?.fields?.comment??"");
+  const [paymentMethod,setPaymentMethod]=useState<InvoicePaymentMethod>(()=>paymentMethodFromText(draft?.fields?.customer.payment));
+  const iban=getSantanderIban(imported);
+  const paymentText=invoicePaymentText(paymentMethod,iban);
   const [secondOn,setSecondOn]=useState(draft?.fields?.secondOn??!!draft?.customer.secondaryTemplate);
   const [secondOverride,setSecondOverride]=useState<string|null>(draft?.fields?.secondOverride??null);
   const [secondTotal,setSecondTotal]=useState(draft?.fields?.secondTotal??"");
@@ -87,7 +92,8 @@ export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKe
   const concept = override ?? suggestion;
   const secondaryConcept=secondOn ? secondOverride ?? suggestConcept(customer?.secondaryTemplate??"",period) : undefined;
   const secondaryTotal=secondOn?secondTotal:undefined;
-  const formValues={customer,issueDate,period,concept,total,vat,secondaryConcept,secondaryTotal,comment,reference:draft?.row.number};
+  const invoiceCustomer=customer?{...customer,payment:paymentText}:undefined;
+  const formValues={customer:invoiceCustomer,issueDate,period,concept,total,vat,secondaryConcept,secondaryTotal,comment,reference:draft?.row.number};
   const key = period && customer ? `${customer.nif.toUpperCase()}:${period}` : "";
   function edit() { setPreview(null); setError(""); setNotice(""); }
 
@@ -98,7 +104,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKe
     if (!customerValid(c)) { setError("Completa la razón social, el NIF y el domicilio fiscal."); return; }
     if (customers.some(entry => entry.nif.toUpperCase() === c.nif)) { setError("Ya existe un cliente de pruebas con ese NIF."); return; }
     if (persist([...customers, c], seen)) {
-      setCustomerId(c.id); setOverride(null); setTotal(""); setComment(""); setSecondOn(false); setSecondOverride(null); setSecondTotal(""); setCustomerForm(null); edit();
+      setCustomerId(c.id); setOverride(null); setTotal(""); setComment(""); setPaymentMethod("transfer"); setSecondOn(false); setSecondOverride(null); setSecondTotal(""); setCustomerForm(null); edit();
     }
   }
 
@@ -126,7 +132,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKe
     if(!customerValid(customer)){setError("Revisa la razón social, el NIF y el domicilio antes de guardar.");return;}
     setError("");setLoading(true);
     try{
-      await saveRegisterDraft(draftsKey,draft.row.number,{customer,issueDate,period,override,total,vat,comment,secondOn,secondOverride,secondTotal});
+      await saveRegisterDraft(draftsKey,draft.row.number,{customer:{...customer,payment:paymentText},issueDate,period,override,total,vat,comment,secondOn,secondOverride,secondTotal});
       setNotice("Borrador guardado en este navegador. No se ha emitido.");
     }catch{setError("No se pudo guardar el borrador en este navegador.");}
     finally{setLoading(false);}
@@ -166,14 +172,14 @@ export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKe
     {ready && (customerForm ? <form onSubmit={saveCustomer} className="grid gap-3">
       <h4 className="font-black">Nuevo cliente de facturación</h4>
       <div className="grid gap-3 sm:grid-cols-2">
-        {([["name", "Razón social", 100, true], ["nif", "NIF", 20, true], ["address", "Domicilio fiscal", 120, true], ["city", "Código postal y localidad", 80, true], ["template", "Concepto habitual", 180, false], ["payment", "Forma de pago", 120, false]] as const)
+        {([["name", "Razón social", 100, true], ["nif", "NIF", 20, true], ["address", "Domicilio fiscal", 120, true], ["city", "Código postal y localidad", 80, true], ["template", "Concepto habitual", 180, false]] as const)
           .map(([field, label, max, required]) => <Field label={label} key={field}><input required={required} maxLength={max} className={control} value={customerForm[field]} onChange={event => setCustomerForm({ ...customerForm, [field]: event.target.value })} /></Field>)}
       </div>
       <p className="text-sm text-matica-ink/70">Si el texto debe actualizar el mes automáticamente, escribe <code>{"{periodo}"}</code> donde vaya el mes y el año.</p>
       <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={() => { setCustomerForm(null); edit(); }}>Volver a la factura</button><button type="submit" className={primary}>Guardar cliente de prueba</button></div>
     </form> : <form onSubmit={submit} className="grid gap-3">
       <div className="grid items-end gap-2 sm:grid-cols-[1fr_auto]">
-        <Field label="Cliente"><select required disabled={!!draft} className={control} value={customerId} onChange={e => { setCustomerId(e.target.value); setOverride(null); setTotal(""); setComment(""); setSecondOn(!!customers.find(c=>c.id===e.target.value)?.secondaryTemplate); setSecondOverride(null); setSecondTotal(""); edit(); }}>
+        <Field label="Cliente"><select required disabled={!!draft} className={control} value={customerId} onChange={e => { setCustomerId(e.target.value); setOverride(null); setTotal(""); setComment(""); setPaymentMethod("transfer"); setSecondOn(!!customers.find(c=>c.id===e.target.value)?.secondaryTemplate); setSecondOverride(null); setSecondTotal(""); edit(); }}>
           <option value="">Selecciona un cliente</option>
           {[...customers].sort((a, b) => a.name.localeCompare(b.name, "es")).map(c => <option value={c.id} key={c.id}>{c.name}</option>)}
         </select></Field>
@@ -182,8 +188,8 @@ export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKe
       </div>
       {draft&&fiscalOpen&&effective&&<div className="grid gap-3 rounded-lg border border-matica-line p-3 sm:grid-cols-2">
         <p className="text-sm sm:col-span-2">Los cambios solo se aplican a este borrador.</p>
-        {([["name","Razón social",100],["nif","NIF",20],["address","Domicilio fiscal",120],["city","Código postal y localidad",80],["payment","Forma de pago",120]] as const).map(([field,label,max])=>
-          <Field label={label} key={field}><input className={control} value={effective[field]} maxLength={max} required={field!=="payment"} onChange={e=>{setEffective({...effective,[field]:e.target.value});edit();}} /></Field>
+        {([["name","Razón social",100],["nif","NIF",20],["address","Domicilio fiscal",120],["city","Código postal y localidad",80]] as const).map(([field,label,max])=>
+          <Field label={label} key={field}><input className={control} value={effective[field]} maxLength={max} required onChange={e=>{setEffective({...effective,[field]:e.target.value});edit();}} /></Field>
         )}
       </div>}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -205,6 +211,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKe
         <Field label="Importe del segundo concepto con IVA (€)"><input className={control} required inputMode="decimal" maxLength={12} value={secondTotal} onChange={e=>{setSecondTotal(e.target.value);edit();}} /></Field>
         <p className="text-sm sm:col-span-2">Introduce el importe de cada línea por separado. Ambos se sumarán con el mismo tipo de IVA.</p>
       </div>}
+      <InvoicePaymentField method={paymentMethod} iban={iban} onChange={m=>{setPaymentMethod(m);edit();}} />
       <Field label="Comentarios (opcional)"><textarea rows={2} maxLength={INVOICE_COMMENT_MAX} className={control+" py-2"} value={comment} onChange={e=>{setComment(e.target.value);edit();}} /></Field>
       {key && seen.includes(key) && <p role="status" className="text-sm font-bold text-amber-900">Ya preparaste una copia de prueba para este cliente y período en este navegador.</p>}
       <div className="flex flex-wrap gap-2">
@@ -217,6 +224,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKe
       <p>{preview.customer.name} · {dateLabel(preview.issueDate)}{preview.period && ` · ${periodLabel(preview.period)}`}</p>
       {preview.lines.map(line=><p key={line.code} className="break-words font-bold">{line.concept} · {formatCurrency(line.gross)}</p>)}
       {preview.comment && <p className="whitespace-pre-wrap break-words"><strong>Comentarios:</strong> {preview.comment}</p>}
+      <p><strong>Forma de pago:</strong> {preview.customer.payment}</p>
       <p>Base: {formatCurrency(preview.base)} · IVA: {formatCurrency(preview.tax)} · <strong>Total: {formatCurrency(preview.gross)}</strong></p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={()=>exportInvoice("xlsx")} disabled={loading}>{loading ? "Preparando Excel…" : "Descargar Excel de prueba"}</button>

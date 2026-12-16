@@ -1,5 +1,7 @@
 "use client";
 
+import { InvoicePaymentField } from "./InvoicePaymentField";
+import { getSantanderIban, invoicePaymentText, type InvoicePaymentMethod } from "@/lib/invoice-payment";
 import { INVOICE_COMMENT_MAX } from "@/lib/manual-invoice";
 import { InvoiceRegister } from "./InvoiceRegister";
 import type {RegisterDraft} from "@/lib/register-drafts";
@@ -231,6 +233,9 @@ export function ReportsPanel({
   const [invoiceDate, setInvoiceDate] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [invoiceComment,setInvoiceComment]=useState("");
+  const [orderInvoicePayment,setOrderInvoicePayment]=useState<InvoicePaymentMethod>("transfer");
+  const invoiceIban=getSantanderIban(register?.customers??[]);
+  const orderPaymentLabel=invoicePaymentText(orderInvoicePayment,invoiceIban);
   const [error, setError] = useState("");
 
   const loadReportOptions = useCallback(async () => {
@@ -366,7 +371,10 @@ export function ReportsPanel({
 
     params.set("invoice_date", invoiceDate);
     params.set("invoice_number", invoiceNumber.trim());
-    const ok = await downloadBlob(params, "No se pudieron generar las facturas.", invoiceComment.trim()?{"x-invoice-comment":encodeURIComponent(invoiceComment)}:{});
+    const ok = await downloadBlob(params, "No se pudieron generar las facturas.", {
+      ...(invoiceComment.trim()?{"x-invoice-comment":encodeURIComponent(invoiceComment)}:{}),
+      ...(allowManual?{"x-invoice-payment":encodeURIComponent(orderPaymentLabel)}:{})
+    });
     setInvoiceDownloading(false);
 
     if (ok) {
@@ -375,7 +383,7 @@ export function ReportsPanel({
   }
 
   async function bureauDemo(){
-    const r=await fetch("/api/admin/orders/report?mode=bureau_pdf_demo",{method:"POST",headers:{...authHeaders,"Content-Type":"application/json"},body:JSON.stringify({comment:invoiceComment})}).catch(()=>null);
+    const r=await fetch("/api/admin/orders/report?mode=bureau_pdf_demo",{method:"POST",headers:{...authHeaders,"Content-Type":"application/json"},body:JSON.stringify({comment:invoiceComment,payment:orderPaymentLabel})}).catch(()=>null);
     if(!r?.ok){setError("No se pudo descargar la muestra de Bureau Veritas.");return;}
     const link=document.createElement("a"),url=URL.createObjectURL(await r.blob());
     link.href=url;link.download="Factura-Bureau-Veritas-prueba.pdf";link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
@@ -587,7 +595,7 @@ export function ReportsPanel({
               </button>
               <button
                 className="matica-focus flex min-h-11 items-center justify-center gap-2 rounded-lg border border-matica-green bg-matica-mint px-4 font-black text-matica-green disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={() => { setInvoiceMode("orders"); setInvoiceComment(""); setInvoiceModalOpen(true); }}
+                onClick={() => { setInvoiceMode("orders"); setInvoiceComment(""); setOrderInvoicePayment("transfer"); setInvoiceModalOpen(true); }}
                 disabled={!allowManual && (!reportCanRun || loadingOptions)}
                 type="button"
               >
@@ -700,6 +708,7 @@ export function ReportsPanel({
                 />
               </label>
             </div>
+            {allowManual && <div className="mt-3"><InvoicePaymentField method={orderInvoicePayment} iban={invoiceIban} onChange={setOrderInvoicePayment}/></div>}
             {allowManual && <label className="mt-3 grid gap-1 text-sm font-bold">Comentarios (opcional)<textarea className="w-full rounded-lg border border-matica-line px-3 py-2" rows={2} maxLength={INVOICE_COMMENT_MAX} value={invoiceComment} onChange={e=>setInvoiceComment(e.target.value)} /></label>}
             <div className="mt-5 flex justify-end gap-2">
               <button
