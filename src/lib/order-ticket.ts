@@ -1,3 +1,4 @@
+import { CATEGORIES, PRODUCTS } from "./constants.ts";
 import { formatCurrency } from "./format.ts";
 import { buildOrderItemOptionLines, normalizeOrderOptionValue } from "./order-metadata.ts";
 import { operationalPaymentLabel } from "./payment-display.ts";
@@ -115,6 +116,77 @@ export function metadataEntryValues(entry: Pick<MetadataEntry, "value" | "values
 
 export function orderItemOptionLines(metadata?: Record<string, string> | null): MetadataEntry[] {
   return buildOrderItemOptionLines(metadata);
+}
+
+const catalogCategory=new Map(CATEGORIES.map(c=>[c.id,c.slug]));
+const catalogItem=new Map(PRODUCTS.map(p=>[p.id,{kind:p.product_type,category:catalogCategory.get(p.category_id)}]));
+const normalizeTicketExtra=(value:string)=>value.trim().normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ");
+type ExtraGroup="dessert"|"drink"|"extra"|"bread"|"cutlery";
+const extraOrder:Record<ExtraGroup,number>={dessert:0,drink:1,extra:2,bread:3,cutlery:4};
+const optionalKeys:Record<string,ExtraGroup>={
+  dessert:"dessert",additional_dessert:"dessert",extra_dessert:"dessert",drink:"drink",
+  additional_drink:"drink",extra_drink:"drink",second_drink:"drink",drinks:"drink",bread:"bread",cutlery:"cutlery"
+};
+const notAnItem=/^(?:no(?: gracias| enviar pan| aplica)?|ningun[oa]?|sin (?:bebida|postre|pan|cubiertos?)|n\/a|[-–—]+)$/i;
+const accepted=(value:string)=>/^(?:si(?:\s|$)|true$|1$|enviar pan$|incluir cubiertos$)/.test(normalizeTicketExtra(value));
+
+function standaloneExtra(item:OrderItem):ExtraGroup|null {
+  const idea=item.product_id?catalogItem.get(item.product_id):undefined;
+  const category=normalizeTicketExtra(item.metadata?.categoria??"");
+  const name=normalizeTicketExtra(item.name);
+  if(/^pan(?:ecillo)?$/.test(name))return "bread";
+  if(/^(?:set de )?cubiertos?$/.test(name))return "cutlery";
+  if(idea?.kind==="drink"||category==="bebidas"||/^(?:escoge tu bebida|bebida adicional|agua(?: mineral| con gas)?|coca[- ]?cola(?: zero)?|nestea(?: de limon| limon)?|lipton(?: limon)?|aquarius|fanta(?: naranja| limon)?)$/.test(name))return "drink";
+  if(idea?.kind==="dessert"||category==="postres"||/^(?:escoge tu postre|postre adicional|flan(?: de queso)?|natillas|cookie|gelatina|yogur(?: de frutas)?|manzana|platano)$/.test(name))return "dessert";
+  if(idea?.category==="otros"||category==="otros")return "extra";
+  return null;
+}
+
+export function thermalTicketProducts(order:Pick<AdminOrder,"order_items"|"fulfillment_type">) {
+  const products:{item:OrderItem;options:MetadataEntry[]}[]=[];
+  const complements=new Map<string,{name:string;quantity:number;group:ExtraGroup}>();
+  const add=(name:string,quantity:number,group:ExtraGroup)=>{
+    const trimmed=name.trim();
+    if(!trimmed||notAnItem.test(normalizeTicketExtra(trimmed))||!Number.isInteger(quantity)||quantity<1)return;
+    const k=group+":"+normalizeTicketExtra(trimmed);
+    const prev=complements.get(k);
+    if(prev) prev.quantity+=quantity;
+    else complements.set(k,{name:trimmed,quantity,group});
+  };
+  if(isLocalOrder(order)) return {products:order.order_items.map(item=>({item,options:orderItemOptionLines(item.metadata)})),complements:[]};
+  for(const item of order.order_items){
+    const options=orderItemOptionLines(item.metadata);
+    const standalone=standaloneExtra(item);
+    const qty=Number(item.quantity);
+    if(standalone==="bread"||standalone==="cutlery"){
+      add(standalone==="bread"?"Pan":"Cubierto",qty,standalone);
+      continue;
+    }
+    const retained:MetadataEntry[]=[];
+    const selectedNames=new Set<string>();
+    for(const entry of options){
+      const group=entry.key==="drink_or_dessert"?(entry.label==="Postre"?"dessert":"drink"):optionalKeys[entry.key];
+      if(!group){retained.push(entry);continue;}
+      for(const value of metadataEntryValues(entry)){
+        if(group==="bread"||group==="cutlery"){
+          if(accepted(value))add(group==="bread"?"Pan":"Cubierto",qty,group);
+        }else if(!notAnItem.test(normalizeTicketExtra(value))){
+          selectedNames.add(normalizeTicketExtra(value));
+          add(value,qty,group);
+        }
+      }
+    }
+    if(standalone && !retained.length){
+      if(!selectedNames.size && !options.some(o=>o.key==="drink"||o.key==="dessert"||o.key==="drink_or_dessert"))add(item.name,qty,standalone);
+    }else{
+      products.push({item,options:retained});
+    }
+  }
+  return {products,complements:[...complements.values()].sort((a,b)=>extraOrder[a.group]-extraOrder[b.group])};
+}
+
+export function thermalComplementLine(complement:{name:string;quantity:number}){
+  return (complement.quantity>1?`${complement.quantity}x `:"")+thermalTicketText(complement.name);
 }
 
 function companyName(order: AdminOrder) {
@@ -278,13 +350,14 @@ export function buildThermalOrderPlainText(order: AdminOrder) {
     ...(localOrder ? ["HORA PREVISTA", `> ${thermalTicketText(requestedTimeLabel(order.requested_time))}`] : []),
     ...(orderHasDeferredMenuSelection(order) ? ["PLATOS", "> ELEGIR AL LLEGAR SEGUN DISPONIBILIDAD"] : []),
     ...(!localOrder && companyAddress(order) ? ["", "DIRECCION", `> ${thermalTicketText(companyAddress(order))}`] : []),
-    "------------------------------",
-    "PRODUCTOS"
+    "------------------------------"
   ];
 
-  for (const item of order.order_items) {
+  const {products,complements}=thermalTicketProducts(order);
+  if(products.length) lines.push("PRODUCTOS");
+  for (const {item,options} of products) {
     lines.push(thermalItemLine(item));
-    for (const entry of orderItemOptionLines(item.metadata)) {
+    for (const entry of options) {
       lines.push(thermalTicketText(entry.label).toUpperCase());
       for (const value of metadataEntryValues(entry)) {
         lines.push(`> ${thermalOptionValue(entry.key, value)}`);
@@ -292,6 +365,7 @@ export function buildThermalOrderPlainText(order: AdminOrder) {
     }
     lines.push("");
   }
+  if(complements.length) lines.push("COMPLEMENTOS",...complements.map(thermalComplementLine),"");
 
   if (order.notes) {
     lines.push("------------------------------", `OBSERVACIONES: ${thermalTicketText(order.notes)}`);

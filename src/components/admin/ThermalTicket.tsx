@@ -9,7 +9,8 @@ import {
   orderHasDeferredMenuSelection,
   orderCompanyInvoiceTotal,
   orderEmployeeTotal,
-  orderItemOptionLines,
+  thermalTicketProducts,
+  thermalComplementLine,
   orderReference,
   requestedTimeLabel,
   thermalOptionValue,
@@ -27,6 +28,7 @@ export function ThermalTicket({ className = "hidden print:block thermal-ticket",
   const companyName = order.companies?.name ?? "Cliente principal";
   const branchName = formatCompanyDisplayName(order.company_branches?.name ?? "Sin empresa interna");
   const localOrder = isLocalOrder(order);
+  const {products,complements}=thermalTicketProducts(order);
 
   return (
     <section className={className}>
@@ -64,15 +66,15 @@ export function ThermalTicket({ className = "hidden print:block thermal-ticket",
         </div>
       ) : null}
       <div className="ticket-separator" />
-      <p className="ticket-section-title">PRODUCTOS</p>
-      {order.order_items.map((item) => (
+      {products.length>0 && <p className="ticket-section-title">PRODUCTOS</p>}
+      {products.map(({item,options}) => (
         <div key={item.id} className="ticket-item">
           <div className="ticket-item-main">
             <span>{item.quantity}x</span>
             <span className="ticket-item-name">{thermalTicketText(item.name)}</span>
             <span className="ticket-item-price">{formatThermalCurrency(Number(item.total_price))}</span>
           </div>
-          {orderItemOptionLines(item.metadata).map((entry) => (
+          {options.map((entry) => (
             <div key={`${item.id}-${entry.key}`} className="ticket-option-block">
               <p className="ticket-option-label">{thermalTicketText(entry.label).toUpperCase()}</p>
               {metadataEntryValues(entry).map((value) => (
@@ -84,6 +86,11 @@ export function ThermalTicket({ className = "hidden print:block thermal-ticket",
           ))}
         </div>
       ))}
+      {complements.length>0 && <div className="ticket-field-block">
+        {products.length>0 && <div className="ticket-separator" />}
+        <p className="ticket-section-title">COMPLEMENTOS</p>
+        {complements.map((c,index)=><p key={index} className="ticket-field-value">{thermalComplementLine(c)}</p>)}
+      </div>}
       {order.notes ? (
         <>
           <div className="ticket-separator" />

@@ -84,7 +84,9 @@ test("el pan de pedidos nuevos y antiguos se lee en el panel y se imprime en ASC
     const order = baseOrder();
     order.order_items[0].metadata = { bread };
     assert.ok(buildOrderPlainText(order).includes(`PAN\n> ${plain}\n`));
-    assert.ok(buildThermalOrderPlainText(order).includes(`PAN\n> ${thermal}\n`));
+    const ticket=buildThermalOrderPlainText(order);
+    if(thermal==="SI") assert.match(ticket,/COMPLEMENTOS\nPan\n/);
+    else assert.doesNotMatch(ticket,/COMPLEMENTOS|\nPAN\n|\nPan\n/);
   }
 });
 
@@ -165,7 +167,7 @@ test("el ticket termico mantiene guarnicion debajo del segundo plato", () => {
   );
 
   assert.ok(ticket.indexOf("SEGUNDO\n> Pollo al horno") < ticket.indexOf("GUARNICION\n> Patatas panaderas"));
-  assert.ok(ticket.indexOf("GUARNICION\n> Patatas panaderas") < ticket.indexOf("BEBIDA\n> Agua mineral"));
+  assert.ok(ticket.indexOf("GUARNICION\n> Patatas panaderas") < ticket.indexOf("COMPLEMENTOS\nAgua mineral\nPan"));
 });
 
 test("el ticket termico coloca ingredientes de ensalada debajo del primero en menu del dia", () => {
@@ -326,7 +328,38 @@ test("el ticket termico destaca cubiertos sin emoji y con suplemento", () => {
     })
   );
 
-  assert.match(ticket, /CUBIERTOS\n> SI \(\+0,20 EUR\)/);
+  assert.match(ticket, /COMPLEMENTOS\nAgua mineral\nCubierto/);
   assert.doesNotMatch(ticket, /🍴/);
   assert.doesNotMatch(ticket, /[^\x20-\x7E\r\n]/);
+});
+
+
+test("delivery junta postres, bebidas extra, pan y cubiertos tras todos los platos",()=>{
+  const order=baseOrder({fulfillment_type:"delivery"});
+  const template=order.order_items[0];
+  order.order_items=[
+    {...template,id:"drink-zero",name:"Escoge tu bebida",metadata:{categoria:"Bebidas",drink:"Coca Cola Zero"}},
+    {...template,id:"menu",name:"Menú del día",metadata:{first_course:"Lentejas",second_course:"Pollo",side:"Arroz",drink_or_dessert:"Flan",bread:"Sí",cutlery:"Si (+0,20 €)"}},
+    {...template,id:"drink-water",name:"Escoge tu bebida",metadata:{categoria:"Bebidas",drink:"Agua"}},
+    {...template,id:"second-menu",quantity:2,name:"Medio menú",metadata:{plate:"Ternera",drink_or_dessert:"Agua",bread:"No",cutlery:"No"}}
+  ];
+  const ticket=buildThermalOrderPlainText(order);
+  assert.match(ticket,/PRIMERO\n> Lentejas[\s\S]*SEGUNDO\n> Pollo[\s\S]*GUARNICION\n> Arroz[\s\S]*PLATO\n> Ternera[\s\S]*COMPLEMENTOS\nFlan\nCoca Cola Zero\n3x Agua\nPan\nCubierto/);
+  assert.doesNotMatch(ticket,/Escoge tu bebida|PAN\n>|CUBIERTOS\n>|> NO/);
+});
+
+test("delivery sin complementos no muestra sección y local mantiene el formato anterior",()=>{
+  const order=baseOrder({fulfillment_type:"delivery"});
+  order.order_items[0].metadata={wrap_protein:"Pollo",bread:"No",cutlery:"No",drink_or_dessert:"Sin bebida"};
+  assert.doesNotMatch(buildThermalOrderPlainText(order),/COMPLEMENTOS|PAN\n>|CUBIERTOS\n>|Sin bebida/);
+  order.fulfillment_type="pickup";
+  assert.match(buildThermalOrderPlainText(order),/PAN\n> NO/);
+});
+
+test("pedido solo de bebidas conserva cantidades y el nombre elegido",()=>{
+  const order=baseOrder({fulfillment_type:"delivery"});
+  order.order_items[0]={...order.order_items[0],name:"Escoge tu bebida",quantity:2,metadata:{categoria:"Bebidas",drink:"Naranja"}};
+  const ticket=buildThermalOrderPlainText(order);
+  assert.match(ticket,/COMPLEMENTOS\n2x Naranja/);
+  assert.doesNotMatch(ticket,/Escoge tu bebida|PRODUCTOS/);
 });
