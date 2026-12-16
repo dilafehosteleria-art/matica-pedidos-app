@@ -228,6 +228,19 @@ button {
     position: static;
   }
 
+  /* Keep the same outer width in single and batch printing. Inset the
+     content past the printer's clipped left edge, including wrapped lines. */
+  body :is(.thermal-ticket, .ticket-print-ticket) {
+    box-sizing: border-box;
+    padding-left: 5mm;
+  }
+
+  body :is(.thermal-ticket, .ticket-print-ticket) .ticket-total > :last-child,
+  body :is(.thermal-ticket, .ticket-print-ticket) .ticket-item-price {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   .thermal-ticket > header,
   .ticket-print-ticket > header {
     padding-top: 6mm;
