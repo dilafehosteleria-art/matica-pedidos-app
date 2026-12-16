@@ -16,7 +16,6 @@ import {
 import type { AdminOrder } from "@/lib/types";
 
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
-const MATICA_TO = "pedidomatica@gmail.com";
 
 export function isResendEmailConfigured() {
   return Boolean(process.env.RESEND_API_KEY && process.env.ORDER_NOTIFICATION_FROM);
@@ -274,58 +273,41 @@ async function sendResendEmail({
   }
 }
 
+export function isCustomerOrderConfirmationEnabled() {
+  return process.env.CUSTOMER_ORDER_CONFIRMATION_ENABLED === "true";
+}
+
 export async function sendOrderNotificationEmail(order: AdminOrder) {
   const companyName = order.companies?.name ?? "Cliente principal";
-  const internalCompanyName = branchName(order);
   const reference = orderReference(order.id);
-  const plainText = buildOrderPlainText(order);
-  const html = buildOrderHtml(order);
-  const customerEnabled = process.env.CUSTOMER_ORDER_CONFIRMATION_ENABLED === "true";
-  const internalSubjectPrefix = isLocalOrder(order)
-    ? fulfillmentTypeLabel(order.fulfillment_type).toUpperCase()
-    : "NUEVO PEDIDO";
-  const messages: ResendEmailPayload[] = [
-    {
-      html,
-      idempotencyKey: `matica-order-${order.id}-matica`,
-      subject: `${internalSubjectPrefix} #${reference} - ${order.customer_name} - ${internalCompanyName}`,
-      text: plainText,
-      to: MATICA_TO
-    }
-  ];
+  const customerEnabled = isCustomerOrderConfirmationEnabled();
+  const customerSubject = customerEnabled ? `Confirmación de pedido Matica #${reference}` : null;
+  let customerSent = false;
 
-  if (customerEnabled) {
-    messages.push({
-      html,
-      idempotencyKey: `matica-order-${order.id}-customer`,
-      subject: `Confirmación de pedido Matica #${reference}`,
-      text: plainText,
-      to: order.customer_email
-    });
+  if (customerSubject) {
+    try {
+      const result = await sendResendEmail({
+        html: buildOrderHtml(order),
+        idempotencyKey: `matica-order-${order.id}-customer`,
+        subject: customerSubject,
+        text: buildOrderPlainText(order),
+        to: order.customer_email
+      });
+      customerSent = result.sent;
+    } catch (error) {
+      console.warn("[order-email] Email no enviado por error inesperado.", error);
+    }
   } else {
     console.warn("[order-email] Confirmación al cliente desactivada: configura CUSTOMER_ORDER_CONFIRMATION_ENABLED=true.");
   }
 
-  const results = await Promise.allSettled(messages.map((message) => sendResendEmail(message)));
-  const resultWasSent = (result: PromiseSettledResult<{ sent: boolean } | { sent: boolean; reason: string }>) =>
-    result.status === "fulfilled" && result.value.sent;
-  const maticaSent = resultWasSent(results[0]);
-  const customerSent = customerEnabled ? resultWasSent(results[1]) : false;
-  const sent = maticaSent || customerSent;
-
-  for (const result of results) {
-    if (result.status === "rejected") {
-      console.warn("[order-email] Email no enviado por error inesperado.", result.reason);
-    }
-  }
-
   return {
-    sent,
-    matica_sent: maticaSent,
+    sent: customerSent,
+    matica_sent: false,
     customer_sent: customerSent,
-    recipients: messages.map((message) => message.to),
-    matica_subject: messages[0].subject,
-    customer_subject: customerEnabled ? `Confirmación de pedido Matica #${reference}` : null,
+    recipients: customerSubject ? [order.customer_email] : [],
+    matica_subject: null,
+    customer_subject: customerSubject,
     company: companyName
   };
 }
