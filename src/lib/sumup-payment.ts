@@ -1,4 +1,4 @@
-import { sendOrderNotificationEmail } from "@/lib/order-email";
+import { isCustomerOrderConfirmationEnabled, sendOrderNotificationEmail } from "@/lib/order-email";
 import {
   assertSumUpCheckoutMatches,
   retrieveSumUpCheckout,
@@ -60,7 +60,7 @@ async function loadOrderForEmail(orderId: string) {
 }
 
 async function sendPaymentNotificationIfNeeded(order: SumUpOrder) {
-  if (order.payment_notification_sent_at) {
+  if (order.payment_notification_sent_at || !isCustomerOrderConfirmationEnabled()) {
     return;
   }
 
@@ -111,7 +111,7 @@ async function sendPaymentNotificationIfNeeded(order: SumUpOrder) {
 
   const notification = await sendOrderNotificationEmail(fullOrder);
 
-  if (!notification.matica_sent) {
+  if (!notification.customer_sent) {
     await releaseClaim();
     return;
   }
