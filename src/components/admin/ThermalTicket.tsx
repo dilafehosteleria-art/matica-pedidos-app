@@ -3,6 +3,7 @@ import {
   formatOrderDateTime,
   formatThermalCurrency,
   fulfillmentTypeLabel,
+  hasThermalTicketSubsidy,
   isLocalOrder,
   metadataEntryValues,
   ORDER_STATUS_LABELS,
@@ -99,7 +100,9 @@ export function ThermalTicket({ className = "hidden print:block thermal-ticket",
       ) : null}
       <div className="ticket-separator" />
       <div className="ticket-total"><span>Subtotal</span><span>{formatThermalCurrency(Number(order.subtotal))}</span></div>
-      <div className="ticket-total"><span>Subvencion</span><span>-{formatThermalCurrency(Number(order.subsidy_total))}</span></div>
+      {hasThermalTicketSubsidy(order) ? (
+        <div className="ticket-total"><span>Subvencion</span><span>-{formatThermalCurrency(Number(order.subsidy_total))}</span></div>
+      ) : null}
       <div className="ticket-total"><span>Factura empresa</span><span>{formatThermalCurrency(orderCompanyInvoiceTotal(order))}</span></div>
       <div className="ticket-total ticket-total-strong"><span>Total empleado</span><span>{formatThermalCurrency(orderEmployeeTotal(order))}</span></div>
       <div className="ticket-separator" />
