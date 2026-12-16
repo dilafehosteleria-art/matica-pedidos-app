@@ -235,6 +235,11 @@ export function orderEmployeeTotal(order: Pick<AdminOrder, "employee_total" | "t
   return Number(order.employee_total ?? order.total);
 }
 
+export function hasThermalTicketSubsidy(order: Pick<AdminOrder, "subsidy_total">) {
+  const subsidy = Number(order.subsidy_total);
+  return Number.isFinite(subsidy) && Math.round(subsidy * 100) > 0;
+}
+
 export function orderCompanyInvoiceTotal(order: Pick<AdminOrder, "company_invoice_total" | "subsidy_total">) {
   return Number(order.company_invoice_total ?? order.subsidy_total);
 }
@@ -378,7 +383,7 @@ export function buildThermalOrderPlainText(order: AdminOrder) {
   lines.push(
     "------------------------------",
     `Subtotal: ${formatThermalCurrency(Number(order.subtotal))}`,
-    `Subvencion: -${formatThermalCurrency(Number(order.subsidy_total))}`,
+    ...(hasThermalTicketSubsidy(order) ? [`Subvencion: -${formatThermalCurrency(Number(order.subsidy_total))}`] : []),
     `Factura empresa: ${formatThermalCurrency(orderCompanyInvoiceTotal(order))}`,
     `Total empleado: ${formatThermalCurrency(orderEmployeeTotal(order))}`,
     "------------------------------",

@@ -293,6 +293,7 @@ test("el ticket termico ICF muestra precio real y pago a cargo de empresa", () =
   assert.match(ticket, /Factura empresa: 13,00 EUR/);
   assert.match(ticket, /Total empleado: 0,00 EUR/);
   assert.match(ticket, /PAGO A CARGO DE EMPRESA/);
+  assert.doesNotMatch(ticket, /^Subvencion:/m);
 });
 
 test("el ticket termico destaca cubiertos sin emoji y con suplemento", () => {
@@ -379,4 +380,13 @@ test("combinados: una guarnición es doble y dos distintas se conservan; los dos
   assert.match(ticket, /GUARNICION DOBLE\n> Arroz jazmin[\s\S]*GUARNICIONES\n> Arroz jazmin\n> Verduras/);
   assert.match(ticket, /COMPLEMENTOS\nPlatano\nCookie\nPan/);
   assert.doesNotMatch(ticket, /Escoge tu postre|PAN\n>|> No/);
+});
+
+test("la comanda muestra subvención solo si el importe aplicado no es cero", () => {
+  const withoutSubsidy = buildThermalOrderPlainText(baseOrder({ subsidy_total: 0, company_invoice_total: 0 }));
+  assert.doesNotMatch(withoutSubsidy, /^Subvencion:/m);
+  assert.match(withoutSubsidy, /^Total empleado: 6,50 EUR$/m);
+
+  const withSubsidy = buildThermalOrderPlainText(baseOrder({ subsidy_total: 3.5, company_invoice_total: 3.5 }));
+  assert.match(withSubsidy, /^Subvencion: -3,50 EUR$/m);
 });
