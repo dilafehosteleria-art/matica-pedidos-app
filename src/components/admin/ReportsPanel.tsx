@@ -2,6 +2,7 @@
 
 import { INVOICE_COMMENT_MAX } from "@/lib/manual-invoice";
 import { InvoiceRegister } from "./InvoiceRegister";
+import type {RegisterDraft} from "@/lib/register-drafts";
 import type { Register } from "@/lib/invoice-register";
 import { AlertCircle, Download, FileText, Loader2, ReceiptText, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -224,6 +225,8 @@ export function ReportsPanel({
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [invoiceMode, setInvoiceMode] = useState<"orders" | "manual" | "register">("orders");
   const [register,setRegister]=useState<Register|null>(null);
+  const [draftsKey,setDraftsKey]=useState<CryptoKey|null>(null);
+  const [registerDraft,setRegisterDraft]=useState<RegisterDraft|null>(null);
   const allowManual = showAdminActions && process.env.NEXT_PUBLIC_MANUAL_INVOICE_PREVIEW === "1";
   const [invoiceDate, setInvoiceDate] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
@@ -674,10 +677,10 @@ export function ReportsPanel({
             </div>
             {allowManual && <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Tipo de factura">
               <button type="button" aria-pressed={invoiceMode === "orders"} onClick={() => setInvoiceMode("orders")} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Desde pedidos</button>
-              <button type="button" aria-pressed={invoiceMode === "manual"} onClick={() => setInvoiceMode("manual")} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Factura manual</button>
+              <button type="button" aria-pressed={invoiceMode === "manual"} onClick={() => {setRegisterDraft(null);setInvoiceMode("manual");}} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Factura manual</button>
               <button type="button" aria-pressed={invoiceMode === "register"} onClick={() => setInvoiceMode("register")} className="min-h-11 rounded-lg border border-matica-line px-3 text-sm font-bold aria-pressed:bg-matica-mint">Registro 2026</button>
             </div>}
-            {allowManual && invoiceMode === "register" ? <InvoiceRegister headers={authHeaders} data={register} setData={setRegister} /> : allowManual && invoiceMode === "manual" ? <ManualInvoicePanel authHeaders={authHeaders} imported={register?.customers} /> : <>
+            {allowManual && invoiceMode === "register" ? <InvoiceRegister headers={authHeaders} data={register} setData={setRegister} draftsKey={draftsKey} setDraftsKey={setDraftsKey} onDraft={d=>{setRegisterDraft(d);setInvoiceMode("manual");}} /> : allowManual && invoiceMode === "manual" ? <ManualInvoicePanel key={registerDraft?.row.number??"manual-new"} authHeaders={authHeaders} imported={register?.customers} draft={registerDraft} draftsKey={draftsKey} onBack={()=>{setRegisterDraft(null);setInvoiceMode("register");}} /> : <>
             <div className="mt-4 grid gap-3">
               <label className="space-y-1">
                 <span className="text-xs font-black uppercase text-matica-ink/45">Fecha de factura</span>

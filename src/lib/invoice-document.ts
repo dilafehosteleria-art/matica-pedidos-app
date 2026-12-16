@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 
 export type InvoiceDocument = {
   number: string; date: string; name: string; nif: string; address: string; city: string;
-  period: string; comment?: string; payment: string; test: boolean; priceIncludesVat?: boolean;
+  period: string; reference?:string; comment?: string; payment: string; test: boolean; priceIncludesVat?: boolean;
   lines: { code: string; concept: string; quantity?: number; unit?: number; subtotal: number; rate: number; gross: number }[];
   base: number; tax: number; rate: number; gross: number;
 };
@@ -58,8 +58,9 @@ export async function buildInvoicePdf(d: InvoiceDocument) {
     draw("Número:",x,132,10,bold); draw(d.number || "Sin asignar",124,132,10);
     draw("Fecha:",x,154,10,bold); draw(d.date,124,154,10);
     const customer = [["Cliente:",d.name],["Domicilio:",d.address],["Ciudad:",d.city],["N.I.F.:",d.nif]];
-    draw(d.period,x,174,9);
-    const top=190;
+    if(d.reference) draw("Referencia del registro: "+d.reference,x,172,9,bold);
+    draw(d.period,x,d.reference?186:174,9);
+    const top=d.reference?202:190;
     let yc=top+22;
     const wrapped=custRows();
     function custRows(){return customer.map(([k,v])=>({k,values:wrap(v,229,normal,9)}));}

@@ -1,6 +1,7 @@
 import { customerValid, type InvoiceCustomer } from "./manual-invoice";
 
-export type RegisterRow = { number: string; client: string; date: string; cents: number | null; note: string; issue: string };
+export type RegisterHint = { customerId:string; period?:string; total?:string; evidence?:string; originalUrl?:string };
+export type RegisterRow = { number: string; client: string; date: string; cents: number | null; note: string; issue: string; draft?:RegisterHint };
 export type Register = { year: number; rows: RegisterRow[]; customers: InvoiceCustomer[] };
 
 export function parseRegister(raw: string): Register | null {

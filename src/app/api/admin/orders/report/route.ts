@@ -1537,10 +1537,10 @@ export async function POST(request: NextRequest) {
   }
   const input = parseInvoice(await request.json().catch(() => null));
   if (!input) return NextResponse.json({ error: "Revisa los datos de la factura." }, { status: 400 });
-  const { customer, issueDate, period, gross, base, tax, rate, lines, comment } = input;
+  const { customer, issueDate, period, gross, base, tax, rate, lines, comment, reference } = input;
   if (mode === "manual_pdf") {
     return download(await buildInvoicePdf({number:"",date:invoiceDateLabel(issueDate),name:customer.name,nif:customer.nif,address:customer.address,city:customer.city,
-      period:period?"Período: "+periodLabel(period):"",comment,payment:customer.payment,test:true,
+      period:period?"Período: "+periodLabel(period):"",reference,comment,payment:customer.payment,test:true,
       lines:lines.map(l=>({...l,code:String(l.code)})),base,tax,rate,gross
     }),"Factura-manual-prueba.pdf","application/pdf");
   }
@@ -1549,7 +1549,7 @@ export async function POST(request: NextRequest) {
     emptyRow(), emptyRow(),
     ["", "FACTURA", "", "", "DILAFE HOSTELERIA, S.L."],
     ["", "", "", "", "Av. de la Industria 37"],
-    ["", "Número:", "NO EMITIDA", "", "28108 Alcobendas, Madrid"],
+    ["", "Número:", reference?"NO EMITIDA · REF. "+reference:"NO EMITIDA", "", "28108 Alcobendas, Madrid"],
     ["", "Fecha:", invoiceDateLabel(issueDate), "", "", "", "", "NIF", "B87896429"],
     ["", period ? "Período: "+periodLabel(period) : ""],
     ["", "Cliente:", customer.name, "", "", "Comentarios"],

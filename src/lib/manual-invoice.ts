@@ -18,6 +18,7 @@ export type InvoiceInput = {
   secondaryConcept?: string;
   secondaryTotal?: string;
   comment?: string;
+  reference?: string;
 };
 
 const months = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -79,13 +80,13 @@ export function parseInvoiceComment(value: unknown): string | null {
 
 export function parseInvoice(value: unknown) {
   if (!value || typeof value !== "object") return null;
-  const { customer, issueDate, period, concept, total, vat, secondaryConcept, secondaryTotal, comment } = value as InvoiceInput;
+  const { customer, issueDate, period, concept, total, vat, secondaryConcept, secondaryTotal, comment, reference } = value as InvoiceInput;
   if (!customerValid(customer) || typeof issueDate !== "string" || !validDate.test(issueDate) ||
       new Date(issueDate + "T00:00:00Z").toISOString().slice(0, 10) !== issueDate ||
       typeof period !== "string" || (period !== "" && !validMonth.test(period)) ||
       !limit(concept, 180) || !concept.trim() || typeof total !== "string" || total.length > 12 || typeof vat !== "string") return null;
   const notes = parseInvoiceComment(comment);
-  if (notes === null) return null;
+  if (notes === null || (reference !== undefined && (typeof reference !== "string" || !/^\d{1,5}-20\d{2}$/.test(reference)))) return null;
   const amounts = getInvoiceAmounts(total, vat);
   if (!amounts) return null;
   if (secondaryConcept !== undefined && !limit(secondaryConcept,180)) return null;
@@ -99,6 +100,6 @@ export function parseInvoice(value: unknown) {
   ] : [{code:primaryCode,concept:concept.trim(),subtotal:amounts.base,gross:amounts.gross,rate:amounts.rate}];
   const add=(a:number,b:number)=>Math.round((a+b)*100)/100;
   const values=second?{...amounts,gross:add(amounts.gross,second.gross),base:add(amounts.base,second.base),tax:add(amounts.tax,second.tax)}:amounts;
-  return { customer, issueDate, period, concept: concept.trim(), comment: notes, lines, ...values };
+  return { customer, issueDate, period, concept: concept.trim(), comment: notes, reference: reference ?? "", lines, ...values };
 }
 export type InvoicePreview = NonNullable<ReturnType<typeof parseInvoice>>;

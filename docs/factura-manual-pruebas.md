@@ -34,3 +34,7 @@ Para pasar a un uso ordinario: registro de clientes en servidor con permisos, nu
 - Cargar el registro habilita el selector de clientes habituales en la pestaña manual. Los conceptos autocompletados se pueden sobrescribir; los cambios a los conceptos importados no persisten entre sesiones de prueba. El registro es una instantánea, no reemplaza el Excel original, no asigna numeración ni modifica el histórico.
 
 «Comentarios (opcional)» empieza vacío y no forma parte del concepto ni del período. Si se rellena, aparece en el recuadro de comentarios del PDF y el Excel. Cambiar de cliente empieza sin comentarios anteriores. El registro privado de la demo sigue requiriendo su clave; no se ha cambiado el acceso de la app real.
+
+## Edición desde el registro
+
+Las filas de trabajo de la 99 a la 106 se abren por cliente y número. Mantienen los datos de origen y permiten guardar un borrador independiente, cifrado en el navegador; se recupera aquí mismo al volver a abrir el registro con su clave. El PDF y Excel dicen «NO EMITIDA» y usan el número histórico como referencia, sin sustituir el PDF archivado ni modificar el libro original. El guardado de prueba no sincroniza entre dispositivos. No se asigna ni reutiliza un número fiscal.

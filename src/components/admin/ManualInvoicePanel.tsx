@@ -2,6 +2,7 @@
 
 import { cloneElement, useEffect, useId, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { INVOICE_COMMENT_MAX, customerValid, parseInvoice, periodLabel, suggestConcept, templateFromConcept, type InvoiceCustomer, type InvoicePreview } from "@/lib/manual-invoice";
+import { saveRegisterDraft,type RegisterDraft } from "@/lib/register-drafts";
 import { formatCurrency } from "@/lib/format";
 
 const STORE = "matica:manual-invoice:preview:v1";
@@ -25,23 +26,25 @@ function madridToday() {
 }
 const dateLabel = (date: string) => date.split("-").reverse().join("/");
 
-export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders: Record<string, string>; imported?: InvoiceCustomer[] }) {
+export function ManualInvoicePanel({ authHeaders, imported = [], draft, draftsKey, onBack }: { authHeaders: Record<string, string>; imported?: InvoiceCustomer[]; draft?:RegisterDraft|null; draftsKey?:CryptoKey|null; onBack?:()=>void }) {
   const [localCustomers, setCustomers] = useState<InvoiceCustomer[]>([]);
   const [importedTemplates,setImportedTemplates]=useState<Record<string,string>>({});
   const customers = [...imported.map(c=>({...c,template:importedTemplates[c.id]??c.template})), ...localCustomers.filter(l=>!imported.some(c=>c.nif===l.nif))];
   const [seen, setSeen] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
-  const [customerId, setCustomerId] = useState("");
+  const [customerId, setCustomerId] = useState(draft?.customer.id??"");
+  const [effective,setEffective]=useState(draft?.fields?.customer??draft?.customer??null);
+  const [fiscalOpen,setFiscalOpen]=useState(false);
   const [customerForm, setCustomerForm] = useState<typeof blank | null>(null);
-  const [issueDate, setIssueDate] = useState(madridToday);
-  const [period, setPeriod] = useState("");
-  const [override, setOverride] = useState<string | null>(null);
-  const [total, setTotal] = useState("");
-  const [comment,setComment]=useState("");
-  const [secondOn,setSecondOn]=useState(false);
-  const [secondOverride,setSecondOverride]=useState<string|null>(null);
-  const [secondTotal,setSecondTotal]=useState("");
-  const [vat, setVat] = useState("10");
+  const [issueDate, setIssueDate] = useState(()=>draft?.fields?.issueDate??madridToday());
+  const [period, setPeriod] = useState(draft?.fields?.period??draft?.row.draft?.period??"");
+  const [override, setOverride] = useState<string | null>(draft?.fields?.override??null);
+  const [total, setTotal] = useState(draft?.fields?.total??draft?.row.draft?.total??"");
+  const [comment,setComment]=useState(draft?.fields?.comment??"");
+  const [secondOn,setSecondOn]=useState(draft?.fields?.secondOn??!!draft?.customer.secondaryTemplate);
+  const [secondOverride,setSecondOverride]=useState<string|null>(draft?.fields?.secondOverride??null);
+  const [secondTotal,setSecondTotal]=useState(draft?.fields?.secondTotal??"");
+  const [vat, setVat] = useState(draft?.fields?.vat??"10");
   const [preview, setPreview] = useState<InvoicePreview | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -79,12 +82,12 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
     }
   }
 
-  const customer = customers.find(entry => entry.id === customerId);
+  const customer = effective ?? customers.find(entry => entry.id === customerId);
   const suggestion = suggestConcept(customer?.template ?? "", period);
   const concept = override ?? suggestion;
   const secondaryConcept=secondOn ? secondOverride ?? suggestConcept(customer?.secondaryTemplate??"",period) : undefined;
   const secondaryTotal=secondOn?secondTotal:undefined;
-  const formValues={customer,issueDate,period,concept,total,vat,secondaryConcept,secondaryTotal,comment};
+  const formValues={customer,issueDate,period,concept,total,vat,secondaryConcept,secondaryTotal,comment,reference:draft?.row.number};
   const key = period && customer ? `${customer.nif.toUpperCase()}:${period}` : "";
   function edit() { setPreview(null); setError(""); setNotice(""); }
 
@@ -118,8 +121,18 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
     setError(""); setNotice(""); setPreview(data);
   }
 
+  async function storeDraft(){
+    if(!draft||!draftsKey||!customer)return;
+    if(!customerValid(customer)){setError("Revisa la razón social, el NIF y el domicilio antes de guardar.");return;}
+    setError("");setLoading(true);
+    try{
+      await saveRegisterDraft(draftsKey,draft.row.number,{customer,issueDate,period,override,total,vat,comment,secondOn,secondOverride,secondTotal});
+      setNotice("Borrador guardado en este navegador. No se ha emitido.");
+    }catch{setError("No se pudo guardar el borrador en este navegador.");}
+    finally{setLoading(false);}
+  }
   function rememberExport() {
-    if (key && !seen.includes(key)) persist(customers, [...seen, key]);
+    if (!draft && key && !seen.includes(key)) persist(customers, [...seen, key]);
   }
 
   async function exportInvoice(format:"xlsx"|"pdf") {
@@ -133,7 +146,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
       if (!response.ok) throw new Error("No se pudo descargar la factura de prueba.");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
-      link.href = url; link.download = `Factura-manual-prueba.${format}`;
+      link.href = url; link.download = draft ? `Borrador-${draft.row.number}.${format}` : `Factura-manual-prueba.${format}`;
       document.body.append(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       rememberExport();
@@ -143,6 +156,12 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
 
   return <div className="mt-4 grid gap-3">
     <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>Solo pruebas.</strong> No se asigna número ni se emite ninguna factura. Los clientes importados se cargan al abrir el Registro 2026; las altas de prueba se guardan en este navegador.</p>
+    {draft && <div className="grid gap-1 rounded-lg border border-matica-line p-3 text-sm">
+      <strong>Ficha de trabajo · {draft.row.number}</strong>
+      <p>Fecha en el Excel: {draft.row.date?dateLabel(draft.row.date):"sin fecha"}. El número es solo una referencia.</p>
+      {draft.row.draft?.evidence && <p>{draft.row.draft.evidence}</p>}
+      <button type="button" className={button+" justify-self-start"} onClick={onBack}>Volver al registro</button>
+    </div>}
     {!ready && !error ? <p role="status">Comprobando acceso…</p> : null}
     {ready && (customerForm ? <form onSubmit={saveCustomer} className="grid gap-3">
       <h4 className="font-black">Nuevo cliente de facturación</h4>
@@ -154,12 +173,19 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
       <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={() => { setCustomerForm(null); edit(); }}>Volver a la factura</button><button type="submit" className={primary}>Guardar cliente de prueba</button></div>
     </form> : <form onSubmit={submit} className="grid gap-3">
       <div className="grid items-end gap-2 sm:grid-cols-[1fr_auto]">
-        <Field label="Cliente"><select required className={control} value={customerId} onChange={e => { setCustomerId(e.target.value); setOverride(null); setTotal(""); setComment(""); setSecondOn(!!customers.find(c=>c.id===e.target.value)?.secondaryTemplate); setSecondOverride(null); setSecondTotal(""); edit(); }}>
+        <Field label="Cliente"><select required disabled={!!draft} className={control} value={customerId} onChange={e => { setCustomerId(e.target.value); setOverride(null); setTotal(""); setComment(""); setSecondOn(!!customers.find(c=>c.id===e.target.value)?.secondaryTemplate); setSecondOverride(null); setSecondTotal(""); edit(); }}>
           <option value="">Selecciona un cliente</option>
           {[...customers].sort((a, b) => a.name.localeCompare(b.name, "es")).map(c => <option value={c.id} key={c.id}>{c.name}</option>)}
         </select></Field>
-        <button type="button" className={button} onClick={() => { setCustomerForm(blank); edit(); }}>Nuevo cliente</button>
+        {draft ? <button type="button" className={button} onClick={()=>setFiscalOpen(!fiscalOpen)}>{fiscalOpen?"Cerrar datos fiscales":"Editar datos de la factura"}</button> :
+        <button type="button" className={button} onClick={() => { setCustomerForm(blank); edit(); }}>Nuevo cliente</button>}
       </div>
+      {draft&&fiscalOpen&&effective&&<div className="grid gap-3 rounded-lg border border-matica-line p-3 sm:grid-cols-2">
+        <p className="text-sm sm:col-span-2">Los cambios solo se aplican a este borrador.</p>
+        {([["name","Razón social",100],["nif","NIF",20],["address","Domicilio fiscal",120],["city","Código postal y localidad",80],["payment","Forma de pago",120]] as const).map(([field,label,max])=>
+          <Field label={label} key={field}><input className={control} value={effective[field]} maxLength={max} required={field!=="payment"} onChange={e=>{setEffective({...effective,[field]:e.target.value});edit();}} /></Field>
+        )}
+      </div>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Fecha de emisión"><input className={control} type="date" required value={issueDate} onChange={e => { setIssueDate(e.target.value); edit(); }} /></Field>
         <Field label="Período facturado (mes)"><input className={control} type="month" value={period} onChange={e => { setPeriod(e.target.value); edit(); }} /></Field>
@@ -167,7 +193,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
       <Field label="Concepto"><input className={control} required maxLength={180} value={concept} onChange={e => { setOverride(e.target.value); edit(); }} /></Field>
       {customer && <div className="flex flex-wrap gap-2">
         {override !== null && <button type="button" className={button} onClick={() => { setOverride(null); edit(); }}>Restaurar concepto habitual</button>}
-        <button type="button" className={button} disabled={!concept.trim()} onClick={saveTemplate}>Guardar como concepto habitual</button>
+        {!draft && <button type="button" className={button} disabled={!concept.trim()} onClick={saveTemplate}>Guardar como concepto habitual</button>}
       </div>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Importe con IVA (€)"><input required inputMode="decimal" maxLength={12} placeholder="336,00" className={control} value={total} onChange={e => { setTotal(e.target.value); edit(); }} /></Field>
@@ -181,7 +207,10 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
       </div>}
       <Field label="Comentarios (opcional)"><textarea rows={2} maxLength={INVOICE_COMMENT_MAX} className={control+" py-2"} value={comment} onChange={e=>{setComment(e.target.value);edit();}} /></Field>
       {key && seen.includes(key) && <p role="status" className="text-sm font-bold text-amber-900">Ya preparaste una copia de prueba para este cliente y período en este navegador.</p>}
-      <button type="submit" className={primary}>Ver vista previa</button>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className={primary}>Ver vista previa</button>
+        {draft && <button type="button" className={button} disabled={loading} onClick={storeDraft}>Guardar borrador</button>}
+      </div>
     </form>)}
     {preview && <div tabIndex={-1} ref={previewRef} className="grid gap-2 rounded-lg border border-matica-line bg-matica-soft p-3">
       <h4 className="font-black">Factura de prueba · No emitida</h4>

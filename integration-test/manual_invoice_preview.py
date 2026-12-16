@@ -1,6 +1,7 @@
 """Run with Playwright/Chromium against the app started in synthetic preview mode."""
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import subprocess
@@ -148,6 +149,42 @@ with sync_playwright() as p:
             downloaded.value.save_as(icf)
             icf_text=subprocess.check_output(["pdftotext","-layout",str(icf),"-"],text=True)
             assert "Servicio Delivery del 21/10/26 al 20/11/26" in icf_text and "4082,70" in icf_text.replace(".", "").replace(" ", ""),icf_text
+            page.get_by_role("button",name="Registro 2026").click()
+            page.get_by_label("Filtrar por cliente").select_option("HUNTER DOUGLAS")
+            expect(page.get_by_role("button",name="Abrir borrador 100-2026")).to_be_visible()
+            assert not page.get_by_role("button",name="Abrir borrador 99-2026").count()
+            page.get_by_role("button",name="Abrir borrador 100-2026").click()
+            expect(page.get_by_text("Ficha de trabajo · 100-2026")).to_be_visible()
+            expect(page.get_by_label("Importe con IVA (€)",exact=True)).to_have_value("272,80")
+            expect(page.get_by_label("Concepto",exact=True)).to_have_value("Servicios de Restaurante Noviembre-2026")
+            page.get_by_label("Importe con IVA (€)",exact=True).fill("275,70")
+            page.get_by_label("Comentarios (opcional)",exact=True).fill("Nota local de Hunter.")
+            page.get_by_role("button",name="Editar datos de la factura").click()
+            page.get_by_label("Forma de pago",exact=True).fill("Transferencia de prueba")
+            page.get_by_role("button",name="Guardar borrador").click()
+            expect(page.get_by_text("Borrador guardado en este navegador.",exact=False)).to_be_visible()
+            assert not page.evaluate('JSON.stringify(localStorage).includes("Nota local de Hunter.")')
+            page.reload()
+            page.get_by_role("button",name="Generar facturas").click()
+            page.get_by_role("button",name="Registro 2026").click()
+            page.get_by_label("Clave del registro").fill(KEY)
+            page.get_by_role("button",name="Abrir registro").click()
+            page.get_by_role("button",name="Abrir borrador 100-2026").click()
+            expect(page.get_by_label("Importe con IVA (€)",exact=True)).to_have_value("275,70")
+            expect(page.get_by_label("Comentarios (opcional)",exact=True)).to_have_value("Nota local de Hunter.")
+            page.get_by_role("button",name="Ver vista previa").click()
+            with page.expect_download() as downloaded:
+                page.get_by_role("button",name="Descargar PDF de prueba").click()
+            assert downloaded.value.suggested_filename=="Borrador-100-2026.pdf"
+            pth=OUT / f'borrador_{viewport["width"]}.pdf'
+            downloaded.value.save_as(pth)
+            txt=subprocess.check_output(["pdftotext","-layout",str(pth),"-"],text=True)
+            assert all(t in txt for t in ("100-2026","Sin asignar","NO EMITIDA","275,70","Nota local de Hunter.","Transferencia de prueba")),txt
+            page.get_by_role("button",name="Volver al registro").click()
+            expect(page.get_by_role("link",name="Abrir PDF archivado")).to_have_attribute("href",re.compile(r"https://www.dropbox.com/preview/.*99-2026"))
+            page.get_by_role("button",name="Abrir borrador 106-2026").click()
+            expect(page.get_by_label("Importe con IVA (€)",exact=True)).to_have_value("")
+            expect(page.get_by_label("Cliente",exact=True)).to_have_value("registro-emerson")
             assert "registro-hunter" not in page.evaluate("JSON.stringify(localStorage)")
         page.get_by_role("button",name="Desde pedidos").click()
         expect(comments).to_have_value("")
