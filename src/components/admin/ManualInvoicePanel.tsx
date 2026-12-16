@@ -37,6 +37,9 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
   const [period, setPeriod] = useState("");
   const [override, setOverride] = useState<string | null>(null);
   const [total, setTotal] = useState("");
+  const [secondOn,setSecondOn]=useState(false);
+  const [secondOverride,setSecondOverride]=useState<string|null>(null);
+  const [secondTotal,setSecondTotal]=useState("");
   const [vat, setVat] = useState("10");
   const [preview, setPreview] = useState<InvoicePreview | null>(null);
   const [error, setError] = useState("");
@@ -78,6 +81,9 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
   const customer = customers.find(entry => entry.id === customerId);
   const suggestion = suggestConcept(customer?.template ?? "", period);
   const concept = override ?? suggestion;
+  const secondaryConcept=secondOn ? secondOverride ?? suggestConcept(customer?.secondaryTemplate??"",period) : undefined;
+  const secondaryTotal=secondOn?secondTotal:undefined;
+  const formValues={customer,issueDate,period,concept,total,vat,secondaryConcept,secondaryTotal};
   const key = period && customer ? `${customer.nif.toUpperCase()}:${period}` : "";
   function edit() { setPreview(null); setError(""); setNotice(""); }
 
@@ -88,7 +94,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
     if (!customerValid(c)) { setError("Completa la razón social, el NIF y el domicilio fiscal."); return; }
     if (customers.some(entry => entry.nif.toUpperCase() === c.nif)) { setError("Ya existe un cliente de pruebas con ese NIF."); return; }
     if (persist([...customers, c], seen)) {
-      setCustomerId(c.id); setOverride(null); setTotal(""); setCustomerForm(null); edit();
+      setCustomerId(c.id); setOverride(null); setTotal(""); setSecondOn(false); setSecondOverride(null); setSecondTotal(""); setCustomerForm(null); edit();
     }
   }
 
@@ -106,7 +112,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = parseInvoice({ customer, issueDate, period, concept, total, vat });
+    const data = parseInvoice(formValues);
     if (!data) { setError("Revisa el cliente, la fecha, el concepto y el importe (mayor que cero, con hasta dos decimales)."); return; }
     setError(""); setNotice(""); setPreview(data);
   }
@@ -121,7 +127,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
     try {
       const response = await fetch(`/api/admin/orders/report?mode=manual_${format}`, {
         method: "POST", headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ customer, issueDate, period, concept, total, vat })
+        body: JSON.stringify(formValues)
       });
       if (!response.ok) throw new Error("No se pudo descargar la factura de prueba.");
       const url = URL.createObjectURL(await response.blob());
@@ -147,7 +153,7 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
       <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={() => { setCustomerForm(null); edit(); }}>Volver a la factura</button><button type="submit" className={primary}>Guardar cliente de prueba</button></div>
     </form> : <form onSubmit={submit} className="grid gap-3">
       <div className="grid items-end gap-2 sm:grid-cols-[1fr_auto]">
-        <Field label="Cliente"><select required className={control} value={customerId} onChange={e => { setCustomerId(e.target.value); setOverride(null); setTotal(""); edit(); }}>
+        <Field label="Cliente"><select required className={control} value={customerId} onChange={e => { setCustomerId(e.target.value); setOverride(null); setTotal(""); setSecondOn(!!customers.find(c=>c.id===e.target.value)?.secondaryTemplate); setSecondOverride(null); setSecondTotal(""); edit(); }}>
           <option value="">Selecciona un cliente</option>
           {[...customers].sort((a, b) => a.name.localeCompare(b.name, "es")).map(c => <option value={c.id} key={c.id}>{c.name}</option>)}
         </select></Field>
@@ -166,13 +172,19 @@ export function ManualInvoicePanel({ authHeaders, imported = [] }: { authHeaders
         <Field label="Importe con IVA (€)"><input required inputMode="decimal" maxLength={12} placeholder="336,00" className={control} value={total} onChange={e => { setTotal(e.target.value); edit(); }} /></Field>
         <Field label="Tipo de IVA"><select className={control} value={vat} onChange={e => { setVat(e.target.value); edit(); }}>{["0", "4", "10", "21"].map(rate => <option key={rate} value={rate}>{rate} %</option>)}</select></Field>
       </div>
+      {customer && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={secondOn} onChange={e=>{setSecondOn(e.target.checked);edit();}}/> Añadir un segundo concepto</label>}
+      {secondOn && <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Segundo concepto"><input className={control} required maxLength={180} value={secondaryConcept??""} onChange={e=>{setSecondOverride(e.target.value);edit();}} /></Field>
+        <Field label="Importe del segundo concepto con IVA (€)"><input className={control} required inputMode="decimal" maxLength={12} value={secondTotal} onChange={e=>{setSecondTotal(e.target.value);edit();}} /></Field>
+        <p className="text-sm sm:col-span-2">Introduce el importe de cada línea por separado. Ambos se sumarán con el mismo tipo de IVA.</p>
+      </div>}
       {key && seen.includes(key) && <p role="status" className="text-sm font-bold text-amber-900">Ya preparaste una copia de prueba para este cliente y período en este navegador.</p>}
       <button type="submit" className={primary}>Ver vista previa</button>
     </form>)}
     {preview && <div tabIndex={-1} ref={previewRef} className="grid gap-2 rounded-lg border border-matica-line bg-matica-soft p-3">
       <h4 className="font-black">Factura de prueba · No emitida</h4>
       <p>{preview.customer.name} · {dateLabel(preview.issueDate)}{preview.period && ` · ${periodLabel(preview.period)}`}</p>
-      <p className="break-words font-bold">{preview.concept}</p>
+      {preview.lines.map(line=><p key={line.code} className="break-words font-bold">{line.concept} · {formatCurrency(line.gross)}</p>)}
       <p>Base: {formatCurrency(preview.base)} · IVA: {formatCurrency(preview.tax)} · <strong>Total: {formatCurrency(preview.gross)}</strong></p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={()=>exportInvoice("xlsx")} disabled={loading}>{loading ? "Preparando Excel…" : "Descargar Excel de prueba"}</button>

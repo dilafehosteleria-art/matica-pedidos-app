@@ -113,6 +113,18 @@ with sync_playwright() as p:
             page.get_by_label("Cliente", exact=True).select_option("registro-hunter")
             page.get_by_label("Período facturado (mes)").fill("2026-11")
             expect(page.get_by_label("Concepto",exact=True)).to_have_value("Servicios de Restaurante Noviembre-2026")
+            page.get_by_label("Cliente", exact=True).select_option("registro-icf")
+            expect(page.get_by_label("Concepto",exact=True)).to_have_value("Servicios de Restaurante del 21/10/26 al 20/11/26")
+            expect(page.get_by_label("Segundo concepto",exact=True)).to_have_value("Servicio Delivery del 21/10/26 al 20/11/26")
+            page.get_by_label("Importe con IVA (€)",exact=True).fill("2673,90")
+            page.get_by_label("Importe del segundo concepto con IVA (€)",exact=True).fill("1408,80")
+            page.get_by_role("button",name="Ver vista previa").click()
+            with page.expect_download() as downloaded:
+                page.get_by_role("button",name="Descargar PDF de prueba").click()
+            icf=OUT / f'icf_{viewport["width"]}.pdf'
+            downloaded.value.save_as(icf)
+            icf_text=subprocess.check_output(["pdftotext","-layout",str(icf),"-"],text=True)
+            assert "Servicio Delivery del 21/10/26 al 20/11/26" in icf_text and "4082,70" in icf_text.replace(".", "").replace(" ", ""),icf_text
             assert "registro-hunter" not in page.evaluate("JSON.stringify(localStorage)")
         page.get_by_role("button",name="Desde pedidos").click()
         with page.expect_download() as downloaded:

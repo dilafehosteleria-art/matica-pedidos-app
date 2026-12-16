@@ -860,7 +860,7 @@ function styleIdForCell(rowIndex: number, columnIndex: number, sheet: DynamicShe
 }
 
 function invoiceStyleIdForCell(rowIndex: number, columnIndex: number, manualPreview = false) {
-  if (manualPreview && rowIndex === 13 && columnIndex >= 2 && columnIndex <= 3) return 19;
+  if (manualPreview && (rowIndex === 13 || rowIndex === 14) && columnIndex >= 2 && columnIndex <= 3) return 19;
   if (manualPreview && rowIndex === 8 && columnIndex === 5) return 8;
   if (rowIndex === 2) {
     if (columnIndex === 1) return 1;
@@ -1530,11 +1530,11 @@ export async function POST(request: NextRequest) {
   }
   const input = parseInvoice(await request.json().catch(() => null));
   if (!input) return NextResponse.json({ error: "Revisa los datos de la factura." }, { status: 400 });
-  const { customer, issueDate, period, concept, gross, base, tax, rate } = input;
+  const { customer, issueDate, period, gross, base, tax, rate, lines } = input;
   if (mode === "manual_pdf") {
     return download(await buildInvoicePdf({number:"",date:invoiceDateLabel(issueDate),name:customer.name,nif:customer.nif,address:customer.address,city:customer.city,
       period:period?"Período: "+periodLabel(period):"",payment:customer.payment,test:true,
-      lines:[{code:customer.template.startsWith("Servicios de Restaurante")||customer.template.startsWith("Servicios de Catering")?"3":"1",concept,subtotal:base,rate,gross}],base,tax,rate,gross
+      lines:lines.map(l=>({...l,code:String(l.code)})),base,tax,rate,gross
     }),"Factura-manual-prueba.pdf","application/pdf");
   }
   const emptyRow = () => ["", "", "", "", "", "", "", "", ""];
@@ -1551,8 +1551,8 @@ export async function POST(request: NextRequest) {
     ["", "N.I.F.:", customer.nif],
     emptyRow(),
     ["", "Código", "Artículo", "", "Unidades", "Precio Un.", "Subtotal", "% IVA", "Total con IVA"],
-    ["", 3, concept, "", "", "", base, rate, gross],
-    ...Array.from({ length: 13 }, emptyRow),
+    ...lines.map(l=>["",l.code,l.concept,"","","",l.subtotal,l.rate,l.gross]),
+    ...Array.from({ length: 14-lines.length }, emptyRow),
     ["", "Forma de pago", "", "Subtotal", "", "", "", "", base],
     ["", customer.payment, "", "Entrega a cuenta", "", "", "", "", ""],
     ["", "", "", "Base Imponible", "", "", "", "", base],
@@ -1564,7 +1564,7 @@ export async function POST(request: NextRequest) {
   ];
   const sheet = invoiceTemplateSheet("Factura de prueba", rows);
   sheet.manualPreview = true;
-  if (sheet.rowHeights) sheet.rowHeights[13] = 78;
+  if (sheet.rowHeights) lines.forEach((_line,i)=>{sheet.rowHeights![i+13]=44;});
   return new NextResponse(new Uint8Array(createDynamicWorkbook([sheet])), {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

@@ -5,6 +5,7 @@ export type InvoiceCustomer = {
   address: string;
   city: string;
   template: string;
+  secondaryTemplate?: string;
   payment: string;
 };
 export type InvoiceInput = {
@@ -14,6 +15,8 @@ export type InvoiceInput = {
   concept: string;
   total: string;
   vat: string;
+  secondaryConcept?: string;
+  secondaryTotal?: string;
 };
 
 const months = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -27,7 +30,13 @@ export function periodLabel(period: string) {
 }
 
 export function suggestConcept(template: string, period: string) {
-  return template.replaceAll("{periodo}", periodLabel(period)).trim();
+  const month=validMonth.test(period)?new Date(period+"-01T00:00:00Z"):null;
+  const previous=month?new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()-1,21)):null;
+  const short=(d:Date|null)=>d?d.toISOString().slice(2,10).split("-").reverse().join("/"):"";
+  const until=month?new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth(),20)):null;
+  const ready=template.replaceAll("{periodo}",periodLabel(period));
+  if(!month && /\{desde\}|\{hasta\}/.test(ready)) return ready.replace(/ del \{desde\} al \{hasta\}/g,"").trim();
+  return ready.replaceAll("{desde}",short(previous)).replaceAll("{hasta}",short(until)).trim();
 }
 
 export function templateFromConcept(concept: string, period: string) {
@@ -45,7 +54,7 @@ export function customerValid(c: unknown): c is InvoiceCustomer {
     limit(item.nif, 20) && /^[A-Z0-9][A-Z0-9-]{4,19}$/i.test(item.nif) &&
     limit(item.address, 120) && !!item.address.trim() &&
     limit(item.city, 80) && !!item.city.trim() &&
-    limit(item.template, 180) && limit(item.payment, 120);
+    limit(item.template, 180) && (item.secondaryTemplate === undefined || limit(item.secondaryTemplate, 180)) && limit(item.payment, 120);
 }
 
 export function getInvoiceAmounts(total: string, vat: string) {
@@ -60,13 +69,24 @@ export function getInvoiceAmounts(total: string, vat: string) {
 
 export function parseInvoice(value: unknown) {
   if (!value || typeof value !== "object") return null;
-  const { customer, issueDate, period, concept, total, vat } = value as InvoiceInput;
+  const { customer, issueDate, period, concept, total, vat, secondaryConcept, secondaryTotal } = value as InvoiceInput;
   if (!customerValid(customer) || typeof issueDate !== "string" || !validDate.test(issueDate) ||
       new Date(issueDate + "T00:00:00Z").toISOString().slice(0, 10) !== issueDate ||
       typeof period !== "string" || (period !== "" && !validMonth.test(period)) ||
       !limit(concept, 180) || !concept.trim() || typeof total !== "string" || total.length > 12 || typeof vat !== "string") return null;
   const amounts = getInvoiceAmounts(total, vat);
   if (!amounts) return null;
-  return { customer, issueDate, period, concept: concept.trim(), ...amounts };
+  if (secondaryConcept !== undefined && !limit(secondaryConcept,180)) return null;
+  if (secondaryTotal !== undefined && !limit(secondaryTotal,12)) return null;
+  const primaryCode=3;
+  const second=secondaryConcept?.trim()||secondaryTotal?.trim()?getInvoiceAmounts(secondaryTotal??"",vat):null;
+  if ((secondaryConcept?.trim()||secondaryTotal?.trim()) && (!second||!secondaryConcept?.trim())) return null;
+  const lines=second ? [
+    {code:primaryCode,concept:concept.trim(),subtotal:amounts.base,gross:amounts.gross,rate:amounts.rate},
+    {code:4,concept:secondaryConcept!.trim(),subtotal:second.base,gross:second.gross,rate:second.rate}
+  ] : [{code:primaryCode,concept:concept.trim(),subtotal:amounts.base,gross:amounts.gross,rate:amounts.rate}];
+  const add=(a:number,b:number)=>Math.round((a+b)*100)/100;
+  const values=second?{...amounts,gross:add(amounts.gross,second.gross),base:add(amounts.base,second.base),tax:add(amounts.tax,second.tax)}:amounts;
+  return { customer, issueDate, period, concept: concept.trim(), lines, ...values };
 }
 export type InvoicePreview = NonNullable<ReturnType<typeof parseInvoice>>;
