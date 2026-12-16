@@ -168,3 +168,15 @@ test("rechaza productos que no pertenecen al catálogo autorizado", () => {
 
   assert.equal(result.valid, false);
 });
+
+test("Matica Grill conserva la decisión de pan sin cambiar precio",()=>{
+  const base={main_protein:"Lomo de cerdo a la parrilla",sides:"Arroz jazmín, Patata frita",drink_or_dessert:"Agua mineral"};
+  for(const bread of ["Sí","No"]){
+    const row=priceOrderItem(product("Platos combinados Matica"),{...base,bread});
+    assert.equal(row.valid,true);
+    assert.equal(row.unitPrice,10);
+    assert.equal(row.metadata.bread,bread);
+  }
+  assert.equal(priceOrderItem(product("Platos combinados Matica"),{...base,bread:"precio distinto"}).valid,false);
+  assert.equal(priceOrderItem(product("Platos combinados Matica"),base).valid,true,"acepta cestas de la versión anterior");
+});

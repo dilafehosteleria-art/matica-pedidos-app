@@ -50,6 +50,14 @@ export const CATALOG_SECTION_DEFINITIONS: CatalogSectionDefinition[] = [
     kind: "menus"
   },
   {
+    slug: "matica-grill",
+    categorySlug: "matica-grill",
+    title: "Matica Grill",
+    tabLabel: "Grill",
+    description: "Plato combinado configurable con proteína, guarniciones, bebida o postre y pan opcional.",
+    kind: "grill"
+  },
+  {
     slug: "bowls-signature",
     categorySlug: "bowls-ensaladas",
     title: "Matica Signature Bowls y Ensaladas",
@@ -64,14 +72,6 @@ export const CATALOG_SECTION_DEFINITIONS: CatalogSectionDefinition[] = [
     tabLabel: "Wraps",
     description: "Cuatro wraps Matica y el wrap a tu manera al final.",
     kind: "wraps_signature"
-  },
-  {
-    slug: "matica-grill",
-    categorySlug: "matica-grill",
-    title: "Matica Grill",
-    tabLabel: "Grill",
-    description: "Plato combinado configurable con proteína, guarniciones y bebida o postre.",
-    kind: "grill"
   },
   {
     slug: "bocadillos",
@@ -449,14 +449,17 @@ export function buildPublicCatalogSections(categories: Category[], products: Pro
         return wraps.filter((product) => normalizeCatalogText(product.name).includes("manera"));
       case "grill":
         return compactProducts([
-          cloneCatalogProduct(pick(grill, (product) => normalizeCatalogText(product.name).includes("plato")), {
-            name: "Platos combinados Matica",
-            description:
-              "Escoge entre pollo a la plancha, lomo de cerdo o filete de ternera + 1 huevo frito + 2 guarniciones + postre o bebida + pan.",
-            base_price: 10,
-            customer_price: 10,
-            product_type: "standard"
-          })
+          (() => {
+            const description = "Plato combinado con huevo frito, una o dos guarniciones (doble ración si eliges una), bebida o postre y pan opcional.";
+            const product = cloneCatalogProduct(pick(grill, (p) => normalizeCatalogText(p.name).includes("plato")), {
+              name: "Platos combinados Matica",
+              description,
+              base_price: 10,
+              customer_price: 10,
+              product_type: "standard"
+            });
+            return product ? {...product, description} : undefined;
+          })()
         ]);
       case "sandwiches":
         return compactProducts([

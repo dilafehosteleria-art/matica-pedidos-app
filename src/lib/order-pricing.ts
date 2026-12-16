@@ -81,7 +81,7 @@ const ALLOWED_METADATA_BY_PROFILE: Record<PricingProfileKind, ReadonlySet<string
   custom_wrap: new Set([...WRAP_METADATA_KEYS, "suplementos"]),
   salad_sandwich: new Set([...SALAD_METADATA_KEYS, "sandwich", "cutlery", "suplementos"]),
   sandwich: new Set(["sandwich"]),
-  grill: new Set(["main_protein", "sides", "drink_or_dessert", "suplementos"]),
+  grill: new Set(["main_protein", "sides", "drink_or_dessert", "bread", "suplementos"]),
   fixed: new Set()
 };
 
@@ -165,6 +165,9 @@ function hasIncompatibleConfiguration(profile: PricingProfile, metadata: Record<
       return true;
     }
   }
+
+  if (profile.kind === "grill" && hasValue(metadata, "bread") &&
+      !["sí", "si", "no"].includes(metadata.bread.trim().toLowerCase())) return true;
 
   const hasSaladConfiguration = SALAD_METADATA_KEYS.some((key) => hasValue(metadata, key));
 

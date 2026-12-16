@@ -22,7 +22,7 @@ import {
   orderCompanyInvoiceTotal,
   orderEmployeeTotal,
   orderHasDeferredMenuSelection,
-  orderItemOptionLines,
+  thermalTicketProducts,
   orderReference,
   requestedTimeLabel
 } from "@/lib/order-ticket";
@@ -795,8 +795,9 @@ function OrderCard({
 }) {
   const branchName = formatCompanyDisplayName(order.company_branches?.name ?? "Sin empresa interna");
   const theme = STATUS_THEME[order.status] ?? STATUS_THEME.nuevo;
-  const orderHasCutlery = order.order_items.some((item) => hasCutlery(item.metadata));
   const localOrder = isLocalOrder(order);
+  const orderHasCutlery = localOrder && order.order_items.some((item) => hasCutlery(item.metadata));
+  const { products, complements } = thermalTicketProducts(order);
 
   return (
     <article className={`rounded-lg border border-matica-line bg-white p-3 shadow-sm ${theme.card}`}>
@@ -835,9 +836,7 @@ function OrderCard({
       <div className="my-3 border-t border-dashed border-matica-line" />
 
       <div className="space-y-3 font-mono text-[13px] leading-5 text-matica-ink">
-        {order.order_items.map((item) => {
-          const entries = orderItemOptionLines(item.metadata);
-
+        {products.map(({ item, options: entries }) => {
           return (
             <div key={item.id}>
               <div className="flex justify-between gap-3 font-black">
@@ -862,6 +861,7 @@ function OrderCard({
           );
         })}
         </div>
+        <OrderComplements items={complements} />
 
       {order.notes ? (
         <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-2 text-sm font-black leading-5 text-amber-950">
@@ -937,8 +937,9 @@ function OrderDetailModal({
 }) {
   const companyName = order.companies?.name ?? "Cliente principal";
   const branchName = formatCompanyDisplayName(order.company_branches?.name ?? "Sin empresa interna");
-  const orderHasCutlery = order.order_items.some((item) => hasCutlery(item.metadata));
   const localOrder = isLocalOrder(order);
+  const orderHasCutlery = localOrder && order.order_items.some((item) => hasCutlery(item.metadata));
+  const { products, complements } = thermalTicketProducts(order);
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-matica-ink/55 px-3 py-5 print:static print:bg-white print:p-0">
@@ -994,7 +995,7 @@ function OrderDetailModal({
                 </div>
               ) : null}
               <div className="mt-3 space-y-3">
-                {order.order_items.map((item) => (
+                {products.map(({ item, options }) => (
                   <div key={item.id} className="rounded-lg bg-matica-soft p-3">
                     <div className="flex justify-between gap-3 text-sm font-black">
                       <span>
@@ -1002,9 +1003,9 @@ function OrderDetailModal({
                       </span>
                       <span>{formatCurrency(Number(item.total_price))}</span>
                     </div>
-                    {orderItemOptionLines(item.metadata).length ? (
+                    {options.length ? (
                       <div className="mt-3 space-y-3 text-sm font-semibold text-matica-ink/65">
-                        {orderItemOptionLines(item.metadata).map((entry) => (
+                        {options.map((entry) => (
                           <div key={`${item.id}-${entry.key}`}>
                             <p className="font-black uppercase text-matica-ink">{entry.label}</p>
                             <div className="mt-1 space-y-1">
@@ -1019,6 +1020,7 @@ function OrderDetailModal({
                   </div>
                 ))}
               </div>
+              <OrderComplements items={complements} />
             </section>
 
             {order.notes ? (
@@ -1079,6 +1081,20 @@ function OrderDetailModal({
         </div>
       </div>
     </div>
+  );
+}
+
+function OrderComplements({ items }: { items: ReturnType<typeof thermalTicketProducts>["complements"] }) {
+  if (!items.length) return null;
+  return (
+    <section aria-label="Complementos" className="mt-3 rounded-lg border-2 border-matica-green/35 bg-white p-3 text-matica-ink">
+      <h4 className="text-xs font-black uppercase tracking-wide text-matica-green">Complementos</h4>
+      <ul className="mt-1 divide-y divide-matica-line text-base font-black leading-snug">
+        {items.map(({ name, quantity, group }) => (
+          <li key={`${group}-${name}`} className="py-1">{quantity > 1 ? `${quantity}x ` : ""}{name}</li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

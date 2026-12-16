@@ -187,7 +187,7 @@ const COMMERCIAL_SECTIONS: CommercialSectionDefinition[] = [
         imageProductId: PRODUCT_IDS.grill,
         name: "Platos combinados Matica",
         description:
-          "Escoge entre pollo a la plancha, lomo de cerdo o filete de ternera + 1 huevo frito + 2 guarniciones + bebida o postre + pan.",
+          "Escoge entre pollo a la plancha, lomo de cerdo o filete de ternera + 1 huevo frito + una o dos guarniciones (doble ración si eliges una) + bebida o postre + pan opcional.",
         price: 10
       }
     ]

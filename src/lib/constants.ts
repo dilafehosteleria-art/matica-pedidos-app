@@ -321,7 +321,7 @@ export const PRODUCTS: Product[] = [
     category_id: "bd72f8b2-686b-453c-bd47-bac02d43a42b",
     name: "Platos combinados Matica",
     description:
-      "Escoge entre pollo a la plancha, lomo de cerdo o filete de ternera + 1 huevo frito + 2 guarniciones + postre o bebida + pan.",
+      "Escoge entre pollo a la plancha, lomo de cerdo o filete de ternera + 1 huevo frito + una o dos guarniciones (doble ración si eliges una) + postre o bebida + pan opcional.",
     base_price: 10,
     customer_price: 10,
     image_url: null,
